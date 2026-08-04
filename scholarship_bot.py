@@ -2,22 +2,28 @@ import os
 import json
 import gspread
 from google.oauth2.service_account import Credentials
-import google.generativeai as genai
+from google import genai
 
 # Setup Google Sheets API Access
 SCOPES = ["https://www.googleapis.com/auth/spreadsheets"]
-# Service account JSON credentials stored as an environment variable or local file
-creds_json = json.loads(os.environ.get("GOOGLE_CREDS_JSON"))
-credentials = Credentials.from_service_account_info(creds_json, scopes=SCOPES)
+
+# Parse the secret JSON and fix escaped newline characters in the RSA key
+raw_creds = os.environ.get("GOOGLE_CREDS_JSON", "{}")
+creds_dict = json.loads(raw_creds)
+
+if "private_key" in creds_dict:
+    # Converts literal '\n' text strings back to actual multiline PEM format
+    creds_dict["private_key"] = creds_dict["private_key"].replace("\\n", "\n")
+
+credentials = Credentials.from_service_account_info(creds_dict, scopes=SCOPES)
 gc = gspread.authorize(credentials)
 
-# Open your Scholarship Tracking Database by ID
+# Open your Scholarship Tracking Database by Key
 SPREADSHEET_ID = "1kw5zTiF0Fm2vVzqlCEyPM_f-fxRckfwE13sN_AjRcts"
 sheet = gc.open_by_key(SPREADSHEET_ID).sheet1
 
-# Configure Gemini API
-genai.configure(api_key=os.environ.get("GEMINI_API_KEY"))
-model = genai.GenerativeModel('gemini-1.5-flash')
+# Initialize the new Google GenAI Client
+client = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
 
 def fetch_and_append_new_opportunities():
     # Load existing sheet data to avoid duplicate entries
@@ -30,21 +36,22 @@ def fetch_and_append_new_opportunities():
     2. Minimum Match Score: >= 30% for a First-Gen, Texas State Electrical Engineering student from La Grange/Fayette County with a 2.56 GPA, TRIO SSS, and Walmart associate background.
     3. Focus on Fayette, Hays, Travis, Bexar counties, or Texas statewide endowments.
     
-    Return ONLY a JSON list of objects with keys:
+    Return ONLY a raw JSON array of objects with keys:
     "NAME", "AMOUNT", "DUE DATE", "EFFORT TYPE", "REQUIREMENTS", "COMPLETION STATUS", "MATCH SCORE", "PAYOUT TYPE", "REGIONAL SOURCE", "LINK", "NOTES"
     """
     
-    response = model.generate_content(prompt)
+    response = client.models.generate_content(
+        model='gemini-2.5-flash',
+        contents=prompt
+    )
     
     try:
-        # Extract JSON from model output
         raw_text = response.text.strip().replace("```json", "").replace("```", "")
         new_items = json.loads(raw_text)
         
         rows_to_append = []
         for item in new_items:
             name = item.get("NAME", "").strip()
-            # Duplicate check & minimum thresholds
             amount = float(item.get("AMOUNT", 0))
             match_score = int(str(item.get("MATCH SCORE", "0")).replace("%", ""))
             
@@ -55,7 +62,7 @@ def fetch_and_append_new_opportunities():
                     item.get("DUE DATE"),
                     item.get("EFFORT TYPE"),
                     item.get("REQUIREMENTS"),
-                    "Not Started", # Default status
+                    "Not Started",
                     f"{match_score}%",
                     item.get("PAYOUT TYPE", "Bursar"),
                     item.get("REGIONAL SOURCE", "Texas"),
@@ -71,7 +78,7 @@ def fetch_and_append_new_opportunities():
             print("No new unique opportunities found matching criteria.")
             
     except Exception as e:
-        print(f"Error processing response: {e}")
+        print(f"Error processing response: {e}\nRaw output: {response.text}")
 
 if __name__ == "__main__":
     fetch_and_append_new_opportunities()
