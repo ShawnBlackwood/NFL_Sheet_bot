@@ -27,8 +27,8 @@ client = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
 
 def fetch_and_append_new_opportunities():
     # Load existing sheet data to avoid duplicate entries
-    existing_records = sheet.get_all_records()
-    existing_names = [str(r.get('NAME', '')).strip().lower() for r in existing_records]
+   all_rows = sheet.get_all_values()
+    existing_names = [str(row[0]).strip().lower() for row in all_rows[1:] if row] if len(all_rows) > 1 else []
     
     prompt = """
     Identify 3 real, active scholarships for Texas college students meeting these strict parameters:
@@ -37,7 +37,7 @@ def fetch_and_append_new_opportunities():
     3. Focus on Fayette, Hays, Travis, Bexar counties, or Texas statewide endowments.
     
     Return ONLY a raw JSON array of objects with keys:
-    "NAME", "AMOUNT", "DUE DATE", "EFFORT TYPE", "REQUIREMENTS", "COMPLETION STATUS", "MATCH SCORE", "PAYOUT TYPE", "REGIONAL SOURCE", "LINK", "NOTES"
+    "NAME", "AMOUNT", "DUE DATE", "EFFORT TYPE", "REQUIREMENTS", "COMPLETION STATUS", "MATCH SCORE", "PAYOUT TYPE", "REGIONAL SOURCE", "LINK", "DUE DATE", "NOTES"
     """
     
     response = client.models.generate_content(
