@@ -74,6 +74,19 @@ STATUS_COLS = {"Status"}  # injury status (Injuries, Player Projections)
 WRAP_MIN_CHARS = 48
 
 
+GROUPED_TABS = {"Learning", "Model Accuracy", "Picker Account"}
+
+
+def blank_repeats(name, df):
+    """Show each section name once, at the top of its block (for tabs grouped by their first column)."""
+    if name not in GROUPED_TABS or not len(df):
+        return df
+    first = df.iloc[:, 0]
+    out = df.copy()
+    out.iloc[:, 0] = first.where(first != first.shift(), "")
+    return out
+
+
 def grid(sheet_id, r0, r1, c0, c1):
     return {"sheetId": sheet_id, "startRowIndex": r0, "endRowIndex": r1, "startColumnIndex": c0, "endColumnIndex": c1}
 
@@ -95,8 +108,8 @@ def number_format(name, values):
 
 
 def width_px(name, values, user_tab, tab=""):
-    if tab == "Overview" and name == "Detail":
-        return 720  # a comfortable reading width for the explanations
+    if tab == "Overview":
+        return 720 if name == "Detail" else 250  # a comfortable reading width for the explanations
     head = max(len(w) for w in str(name).split()) if str(name).strip() else 4
     chars = max(head, min(len(str(name)), 10))
     if not user_tab and len(values):
@@ -181,7 +194,7 @@ def style_requests(sheet_id, name, df, sheet_meta=None, *, user_tab=False, table
             fmt["numberFormat"] = {"type": "NUMBER", "pattern": nf}
             f.append("numberFormat")
         if i == 0 and name in ("Overview", "Learning", "Picker Account", "Model Accuracy"):
-            fmt["textFormat"] = {"bold": True, "fontSize": 10}
+            fmt["textFormat"] = {"bold": True, "fontSize": 10, "foregroundColor": NAVY}
             f.append("textFormat")
         if f:
             req.append({"repeatCell": {"range": grid(sheet_id, 1, end_row, i, i + 1),
@@ -235,13 +248,14 @@ def colour_rules(sheet_id, name, df):
                         {"textFormat": {"foregroundColor": GREEN_TX, "bold": True}}, c1=len(cols) - 1))
         for w, bg in (("Green", GREEN_BG), ("Yellow", AMBER_BG), ("Red", RED_BG)):
             req.append(cond(sheet_id, n_rows, 1, "TEXT_STARTS_WITH", [w + ":"], {"backgroundColor": bg}))
-        req.append(cond(sheet_id, n_rows, 0, "CUSTOM_FORMULA", ['=A2<>A1'],
-                        {"textFormat": {"bold": True, "foregroundColor": NAVY}}))
-        req.append(cond(sheet_id, n_rows, 0, "CUSTOM_FORMULA", ['=A2=A1'], {"textFormat": {"foregroundColor": WHITE}}))
-    if name in ("Learning", "Model Accuracy"):
-        # Show each section name once, at the top of its block.
-        req.append(cond(sheet_id, n_rows, 0, "CUSTOM_FORMULA", ['=A2=A1'],
-                        {"textFormat": {"foregroundColor": WHITE}}))
+        # Money rows as dollars, ROI as a percentage (the other rows are counts).
+        for r, (section, item) in enumerate(zip(df.iloc[:, 0], df.iloc[:, 1]), start=1):
+            pattern = ('"$"#,##0.00;[Red]-"$"#,##0.00' if str(item).endswith("$") or section == "Ledger"
+                       else "0.0%" if str(item).startswith("ROI") else None)
+            if pattern:
+                req.append({"repeatCell": {"range": grid(sheet_id, r, r + 1, 2, len(cols) - 1), "cell": {
+                    "userEnteredFormat": {"numberFormat": {"type": "NUMBER", "pattern": pattern}}},
+                    "fields": "userEnteredFormat.numberFormat"}})
     if name == "Overview":
         req.append(cond(sheet_id, n_rows, 0, "CUSTOM_FORMULA", ['=$A2="Important"'],
                         {"backgroundColor": AMBER_BG, "textFormat": {"bold": True, "foregroundColor": AMBER_TX}}, c1=2))
