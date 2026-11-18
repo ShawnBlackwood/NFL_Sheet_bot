@@ -98,16 +98,16 @@ def reference_lines() -> dict:
 
 
 # ------------------------------------------------------------- suggestions
-def relevant_players() -> set:
+def relevant_players(proj_path=None) -> set:
     """Each team's main passer, plus skill players averaging MIN_FANTASY_FOR_PICKS+ fantasy points."""
-    proj = pd.read_csv(OUTPUT / "player_projections.csv", low_memory=False,
+    proj = pd.read_csv(proj_path or OUTPUT / "player_projections.csv", low_memory=False,
                        usecols=["player_id", "team", "position", "form_attempts", "form_fantasy_pp"])
     qbs = proj[proj.position == "QB"].sort_values("form_attempts").groupby("team").tail(1)
     others = proj[(proj.position != "QB") & (proj.form_fantasy_pp >= MIN_FANTASY_FOR_PICKS)]
     return set(qbs.player_id) | set(others.player_id)
 
 
-def suggest(dists: pd.DataFrame, pp_margin: float, max_edge: float, stamp: str) -> pd.DataFrame:
+def suggest(dists: pd.DataFrame, pp_margin: float, max_edge: float, stamp: str, proj_path=None) -> pd.DataFrame:
     from bot_predictor import over_prob
     from markets import norm_name
     if dists.empty:
@@ -120,7 +120,7 @@ def suggest(dists: pd.DataFrame, pp_margin: float, max_edge: float, stamp: str) 
     status = (inj.sort_values("week").drop_duplicates("gsis_id", keep="last").set_index("gsis_id").report_status
               if len(inj) else pd.Series(dtype=str))
     rows = []
-    relevant = relevant_players()
+    relevant = relevant_players(proj_path)
     for r in dists[~dists.stat.isin(EXCLUDED_STATS) & dists.player_id.isin(relevant)].itertuples():
         if status.get(r.player_id) in ("Out", "Doubtful", "IR"):
             continue

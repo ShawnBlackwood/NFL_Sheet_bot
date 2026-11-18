@@ -450,6 +450,13 @@ def record(st):
     all_picks = picks_mod.store(sugg, kickoff_passed)
     picks_mod.write_outputs(all_picks, int(preds.week.min()) if len(preds) else None)
     print(f"Learner: {len(sugg)} suggested picks this run")
+    # Hand the latest projections to the Picker bot, which runs on its own schedule.
+    latest = MEMORY / "latest"
+    latest.mkdir(exist_ok=True)
+    for name in ("prop_distributions.csv", "player_projections.csv", "game_predictions.csv"):
+        src = OUTPUT / name
+        if src.exists():
+            (latest / name).write_bytes(src.read_bytes())
     report(st).to_csv(OUTPUT / "learning_report.csv", index=False)
     print(f"Learner: stored {len(g)} game / {len(d)} prop / {len(edges)} market predictions; {len(bets)} best bets")
 
