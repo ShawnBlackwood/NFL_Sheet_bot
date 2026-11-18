@@ -635,6 +635,9 @@ def write_gsheet(sh, tabs, checker):
             "fields": "gridProperties.rowCount,gridProperties.columnCount,gridProperties.frozenRowCount"}})
         requests.append({"repeatCell": {"range": grid(ws.id, 0, 1, 0, cols), "cell": {"userEnteredFormat": HEADER_FMT},
                                         "fields": "userEnteredFormat.textFormat,userEnteredFormat.backgroundColor"}})
+        # Reset number formats so a column that used to hold dates doesn't show numbers as dates.
+        requests.append({"repeatCell": {"range": grid(ws.id, 1, rows + 1, 0, cols), "cell": {"userEnteredFormat": {}},
+                                        "fields": "userEnteredFormat.numberFormat"}})
         if len(df) > 1 and name != "Overview":
             requests.append({"setBasicFilter": {"filter": {"range": grid(ws.id, 0, rows, 0, cols)}}})
     if MODELS_TAB in tabs:

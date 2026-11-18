@@ -507,7 +507,10 @@ def publish(slips, ledger, legs):
                     "rowCount": max(rows + 1, 50), "columnCount": max(cols, 10), "frozenRowCount": 1}},
                     "fields": "gridProperties.rowCount,gridProperties.columnCount,gridProperties.frozenRowCount"}},
                 {"repeatCell": {"range": P.grid(ws.id, 0, 1, 0, cols), "cell": {"userEnteredFormat": P.HEADER_FMT},
-                                "fields": "userEnteredFormat.textFormat,userEnteredFormat.backgroundColor"}}]
+                                "fields": "userEnteredFormat.textFormat,userEnteredFormat.backgroundColor"}},
+                # Reset number formats so a column that used to hold dates doesn't show numbers as dates.
+                {"repeatCell": {"range": P.grid(ws.id, 1, max(rows + 1, 50), 0, max(cols, 10)),
+                                "cell": {"userEnteredFormat": {}}, "fields": "userEnteredFormat.numberFormat"}}]
     sh.batch_update({"requests": req})
     sh.values_batch_update(body={"valueInputOption": "USER_ENTERED", "data": [
         {"range": f"'{n}'!A1", "values": [list(df.columns)] + P.clean(df)} for n, df in tabs.items()]})
