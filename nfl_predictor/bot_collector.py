@@ -1,0 +1,100 @@
+"""Bot 1 — Collector.
+
+Downloads the raw datasets for every season in scope and saves them to data/raw/:
+  * nflverse: schedules (Vegas spreads/totals/moneylines, weather, roof, rest),
+    weekly player stats, weekly team stats, injury reports, snap counts, player IDs
+  * Polymarket: live NFL game market prices (moneyline, spread, total, team total)
+
+Efficiency: downloads run in parallel; completed seasons are only re-fetched once a
+week (nflverse occasionally corrects old stats), while the current season, the
+schedule and market prices are refreshed on every run.
+"""
+import gzip
+import json
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+
+import requests
+
+from config import CURRENT_SEASON, POLYMARKET_EVENTS, RAW, SEASONS, SOURCES
+
+STALE_AFTER = 7 * 24 * 3600  # seconds before a completed season is refreshed
+session = requests.Session()
+session.headers.update({"Accept-Encoding": "gzip", "User-Agent": "nfl-matchup-predictor/1.0"})
+
+
+def fetch(url: str, attempts: int = 4) -> bytes | None:
+    for i in range(attempts):
+        try:
+            r = session.get(url, timeout=120)
+            if r.status_code == 404:
+                return None
+            r.raise_for_status()
+            return r.content
+        except requests.RequestException as e:
+            if i == attempts - 1:
+                raise RuntimeError(f"Could not download {url}: {e}") from e
+            time.sleep(2 ** (i + 1))
+
+
+def needs_refresh(dest, season) -> bool:
+    if season is None or season == CURRENT_SEASON or not dest.exists():
+        return True
+    return time.time() - dest.stat().st_mtime > STALE_AFTER
+
+
+def job(name, season, url):
+    dest = RAW / (f"{name}_{season}.csv" if season else f"{name}.csv")
+    if not needs_refresh(dest, season):
+        return dest.name, "cached"
+    content = fetch(url)
+    if content is None:
+        return dest.name, "not published"
+    dest.write_bytes(content)
+    return dest.name, f"{len(content) / 1e6:.1f} MB"
+
+
+def collect_polymarket() -> int:
+    """Open NFL game events with all their markets (paged; the API serves pages gzip-compressed)."""
+    events, offset = [], 0
+    while True:
+        r = session.get(POLYMARKET_EVENTS, params={"series_id": 12185, "closed": "false", "limit": 50,
+                                                   "offset": offset}, timeout=60)
+        r.raise_for_status()
+        page = r.json()
+        events += page
+        if len(page) < 50:
+            break
+        offset += 50
+    snapshot = {"fetched_at": datetime.now(timezone.utc).isoformat(), "events": events}
+    with gzip.open(RAW / "polymarket.json.gz", "wt") as f:
+        json.dump(snapshot, f)
+    return len(events)
+
+
+def run() -> dict:
+    jobs = []
+    for name, (template, per_season) in SOURCES.items():
+        if per_season:
+            jobs += [(name, s, template.format(season=s)) for s in SEASONS]
+        else:
+            jobs.append((name, None, template))
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(lambda j: job(*j), jobs))
+    for fname, status in results:
+        print(f"  {fname}: {status}")
+    try:
+        n = collect_polymarket()
+        print(f"  polymarket: {n} open NFL events")
+    except Exception as e:  # markets are a bonus; never block predictions on them
+        print(f"  polymarket: skipped ({e})")
+    manifest = {"collected_at": datetime.now(timezone.utc).isoformat(), "files": dict(results)}
+    (RAW / "manifest.json").write_text(json.dumps(manifest, indent=2))
+    print(f"Collector: {sum(s not in ('cached', 'not published') for _, s in results)} files downloaded, "
+          f"{sum(s == 'cached' for _, s in results)} cached")
+    return manifest
+
+
+if __name__ == "__main__":
+    run()

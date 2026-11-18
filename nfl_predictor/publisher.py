@@ -1,0 +1,667 @@
+"""Publisher — lays the compiled data and predictions out as spreadsheet tabs.
+
+Always writes data/output/NFL_Matchup_Predictor.xlsx. If NFL_SPREADSHEET_ID is set and the
+run can sign in to Google (keyless Workload Identity Federation, or a GOOGLE_CREDS_JSON key),
+the same tabs are pushed to that Google Sheet.
+
+Tabs the bot owns are rewritten on every run. Two tabs keep their history:
+  Prediction Log  every game prediction, graded once the game is final
+  Prop Log        every line typed into Prop Checker, graded once the game is final
+Prop Checker itself is yours: the bot creates it once and never overwrites it.
+"""
+import json
+import os
+from datetime import datetime, timezone
+
+import numpy as np
+import pandas as pd
+
+from config import (CURRENT_SEASON, GOOGLE_CREDS_JSON, OUTPUT, POLYMARKET_MIN_LIQUIDITY, PRIZEPICKS_BREAKEVEN,
+                    PROCESSED, SEASONS, SPREADSHEET_ID)
+from markets import NICKNAMES
+
+LOG_TAB, PROP_LOG_TAB, CHECKER_TAB, MODELS_TAB = "Prediction Log", "Prop Log", "Prop Checker", "Stat Models"
+PROJ_TAB = "Player Projections"
+LOG_CSV, PROP_LOG_CSV = OUTPUT / "prediction_log.csv", OUTPUT / "prop_log.csv"
+POWER_BE = PRIZEPICKS_BREAKEVEN["2-pick Power (3x)"]
+FLEX_BE = PRIZEPICKS_BREAKEVEN["6-pick Flex"]
+STAT_COLUMNS = {  # Prop Board label -> player_games column (for grading)
+    "Pass Yards": "passing_yards", "Pass TDs": "passing_tds", "Pass Attempts": "attempts",
+    "Pass Completions": "completions", "Interceptions": "passing_interceptions", "Pass+Rush Yds": "pass_rush_yards",
+    "Rush Yards": "rushing_yards", "Rush Attempts": "carries", "Receptions": "receptions",
+    "Receiving Yards": "receiving_yards", "Targets": "targets", "Rush+Rec Yds": "rush_rec_yards",
+    "Rush+Rec TDs": "total_tds", "Fantasy Score": "fantasy_pp",
+}
+TAB_ORDER = ["Overview", "Best Bets", "Game Predictions", "Polymarket Edges", PROJ_TAB, CHECKER_TAB, PROP_LOG_TAB,
+             "Learning",
+             "Team Power", "Defense vs Position", "Injuries", "Model Accuracy", MODELS_TAB, LOG_TAB]
+PROJ_STATS = ["Pass Yards", "Pass TDs", "Pass Attempts", "Pass Completions", "Interceptions", "Pass+Rush Yds",
+              "Rush Yards", "Rush Attempts", "Receptions", "Receiving Yards", "Targets", "Rush+Rec Yds", "Rush+Rec TDs"]
+
+
+def r(x, n=1):
+    return x.round(n) if hasattr(x, "round") else round(x, n)
+
+
+def first_unplayed(df, key):
+    """Each team's next-game row, which carries its up-to-date rolling form."""
+    return df[(~df.played) & (df.season == CURRENT_SEASON)].sort_values("kickoff").groupby(key).head(1)
+
+
+def quantile(dist, center, scale, z):
+    """z-score quantile of a fitted stat distribution (vectorised over arrays of the same dist)."""
+    center, scale = np.asarray(center, float), np.asarray(scale, float)
+    if dist == "sqrtnormal":
+        return np.maximum(center + z * scale, 0) ** 2
+    if dist == "poisson":
+        return np.maximum(center + z * np.sqrt(center), 0)
+    return np.maximum(center + z * scale, 0)
+
+
+def quantiles(d: pd.DataFrame, z: float) -> np.ndarray:
+    return np.array([float(quantile(k, c, s, z)) for k, c, s in zip(d.dist, d.center, d.scale)])
+
+def latest_report(inj, week):
+    """This week's injury report per team; falls back to last week's (marked) until it is published."""
+    cur = inj[(inj.season == CURRENT_SEASON) & (inj.week <= week)].copy()
+    cur = cur[cur.week == cur.groupby("team").week.transform("max")]
+    cur["label"] = np.where(cur.week == week, cur.report_status, "Wk" + cur.week.astype(str) + ": " + cur.report_status.fillna(""))
+    return cur
+
+
+def injury_counts(inj, week):
+    cur = latest_report(inj, week)
+    cur = cur[cur.report_status.isin(["Out", "Doubtful"])]
+    return cur.groupby("team").apply(
+        lambda d: ("" if (d.week == week).all() else f"(Wk{d.week.iloc[0]}) ")
+        + ", ".join(d.full_name.head(4)) + (f" +{len(d) - 4}" if len(d) > 4 else ""), include_groups=False)
+
+
+# ----------------------------------------------------------------- game tabs
+def head_to_head(games, a, b):
+    m = games[games.played & (((games.home_team == a) & (games.away_team == b)) | ((games.home_team == b) & (games.away_team == a)))]
+    if m.empty:
+        return "No meetings"
+    wins_a = int(((m.home_team == a) & (m.result > 0)).sum() + ((m.away_team == a) & (m.result < 0)).sum())
+    return f"{a} {wins_a}-{len(m) - wins_a} ({len(m)} games since {min(SEASONS)})"
+
+
+def game_tab(pred, games, inj, edges):
+    week = int(pred.week.min())
+    out_list = injury_counts(inj, week)
+    pm = {}
+    if len(edges):
+        ml = edges[edges.type == "Moneyline"]
+        pm = {(g, s): p for g, s, p in zip(ml.game, ml.side, ml.price)}
+    nick = {v: k for k, v in NICKNAMES.items()}
+    home_pick = pred.home_win_prob >= 0.5
+    pick = np.where(home_pick, pred.home_team, pred.away_team)
+    gname = pred.away_team + " @ " + pred.home_team
+    pm_price = [pm.get((g, nick.get(t))) for g, t in zip(gname, pick)]
+    t = pd.DataFrame({
+        "Week": pred.week, "Date": pred.gameday, "Away": pred.away_team, "Home": pred.home_team,
+        "Pick": pick, "Fair Win %": r(100 * np.maximum(pred.home_win_prob, 1 - pred.home_win_prob)),
+        "Vegas No-Vig %": r(100 * np.where(home_pick, pred.vegas_home_prob, 1 - pred.vegas_home_prob)),
+        "Polymarket Price ¢": [round(100 * p, 1) if p is not None else "" for p in pm_price],
+        "Pred Score": [f"{a} {x:.0f} – {h} {y:.0f}" for a, x, h, y in zip(pred.away_team, pred.pred_away_score, pred.home_team, pred.pred_home_score)],
+        "Fair Spread (home)": r(-pred.pred_margin), "Vegas Spread (home)": -pred.spread_line,
+        "Stats-Only Spread (home)": r(-pred.model_result),
+        "Fair Total": r(pred.pred_total), "Vegas Total": pred.total_line, "Stats-Only Total": r(pred.model_total),
+        "Away Elo": r(pred.away_elo, 0), "Home Elo": r(pred.home_elo, 0),
+        "Away Off EPA/play": r(pred.a_form_off_epa_play, 3), "Home Off EPA/play": r(pred.h_form_off_epa_play, 3),
+        "Away Def EPA/play": r(pred.a_form_def_epa_play, 3), "Home Def EPA/play": r(pred.h_form_def_epa_play, 3),
+        "Away Rest": pred.away_rest, "Home Rest": pred.home_rest, "Division": pred.div_game.map({1: "Yes", 0: ""}),
+        "Roof": pred.roof, "Temp": pred.temp, "Wind": pred.wind,
+        "Head-to-Head": [head_to_head(games, a, h) for a, h in zip(pred.away_team, pred.home_team)],
+        "Away Out/Doubtful": pred.away_team.map(out_list).fillna(""),
+        "Home Out/Doubtful": pred.home_team.map(out_list).fillna(""),
+    })
+    return t.sort_values("Date")
+
+
+def edges_tab(edges):
+    if edges.empty:
+        return pd.DataFrame({"Note": ["No Polymarket data this run"]})
+    e = edges[edges.edge >= 0.01]  # at least 1 point of edge
+    e = pd.concat([e[e.type != "Player Prop"].head(60), e[e.type == "Player Prop"].head(30)])
+    return pd.DataFrame({
+        "Game": e.game, "Kickoff": e.kickoff, "Type": e.type, "Bet": e.side,
+        "Fair %": r(100 * e.model_prob), "Price ¢": r(100 * e.price), "Edge (pts)": r(100 * e.edge),
+        "Liquidity $": e.liquidity, "Note": e.note.fillna(""),
+        "Prices As Of (UTC)": e.prices_as_of.str[:16].str.replace("T", " "),
+    })
+
+def eligible_players(proj, inj):
+    week = int(proj.week.min())
+    rep = latest_report(inj, week).dropna(subset=["report_status"]).drop_duplicates("gsis_id").set_index("gsis_id")
+    proj = proj.assign(status=proj.player_id.map(rep.label).fillna(""))
+    main_qb = proj[proj.position == "QB"].sort_values("form_attempts").groupby("team").tail(1).index
+    keep = proj.index.isin(main_qb) | ((proj.position != "QB") & (proj.form_fantasy_pp >= 3))
+    return proj[keep]
+
+
+def player_tab(proj, dists, players_all):
+    """One row per player. The stat columns are named exactly like the Prop Checker stats,
+    because Prop Checker looks projections up by player name and column header."""
+    fs = dists[dists.stat == "Fantasy Score"].drop_duplicates("player_id").set_index("player_id").reindex(proj.player_id)
+    fs = fs.fillna({"dist": "normal", "center": 0, "scale": 1})
+    vs = (players_all[players_all.played == True]  # noqa: E712
+          .groupby(["player_id", "opponent_team"]).fantasy_pp.agg(["mean", "size"]))
+    hist = [f"{vs.loc[(pid, o), 'mean']:.1f} ({int(vs.loc[(pid, o), 'size'])} g)" if (pid, o) in vs.index else ""
+            for pid, o in zip(proj.player_id, proj.opponent_team)]
+    label_to_col = {v: f"proj_{k}" for k, v in {**{c: l for l, c in STAT_COLUMNS.items()}}.items()}
+
+    def col(label, n=1):
+        name = label_to_col[label]
+        return r(proj[name], n).values if name in proj else np.nan
+
+    t = pd.DataFrame({
+        "Player": proj.player_display_name.values, "Pos": proj.position.values, "Team": proj.team.values,
+        "Opp": proj.opponent_team.values, "Home": np.where(proj.is_home == 1, "Home", "Away"), "Status": proj.status.values,
+        "Fantasy Score": col("Fantasy Score"),
+        "Floor (p10)": r(quantiles(fs, -1.2816)), "Ceiling (p90)": r(quantiles(fs, 1.2816)),
+        "Anytime TD %": r(100 * proj.anytime_td_prob, 0).values,
+    })
+    for label in PROJ_STATS:
+        t[label] = col(label, 2 if label in ("Pass TDs", "Interceptions", "Rush+Rec TDs") else 1)
+    t = pd.concat([t, pd.DataFrame({
+        "Recent Fantasy (wtd)": r(proj.form_fantasy_pp).values, "Last 3 Fantasy": r(proj.last3_fp).values,
+        "Snap %": r(100 * proj.form_offense_pct, 0).values, "Target Share %": r(100 * proj.form_target_share).values,
+        "Carry Share %": r(100 * proj.form_carry_share).values,
+        "Team Vacated Targets %": r(100 * proj.vacated_target_share).values,
+        "Team Vacated Carries %": r(100 * proj.vacated_carry_share).values,
+        "Opp PPR Allowed vs Pos": r(proj.dvp_fantasy_points_ppr).values, "Opp vs League Avg": r(proj.dvp_fp_vs_avg).values,
+        "Team Implied Pts": r(proj.vegas_implied).values, "Avg Fantasy vs This Opp": hist,
+    })], axis=1)
+    return t.sort_values("Fantasy Score", ascending=False)
+
+def models_tab(stat_models, pp_margin):
+    """Distribution settings per position group and stat, plus the PrizePicks break-even inputs.
+    Prop Checker turns a projection into a full outcome distribution with these numbers."""
+    m = stat_models.copy()
+    t = pd.DataFrame({
+        "Group": m.group, "Stat": m.stat, "Distribution": m.dist,
+        "Center a": r(m.a, 4), "Center b": r(m.b, 4), "Spread c": r(m.c, 4), "Spread d": r(m.d, 4),
+        "Spread Floor": r(m.floor, 4),
+        "Key": [f"=A{i}&\"|\"&B{i}" for i in range(2, len(m) + 2)],
+    }).reset_index(drop=True)
+    t[""], t["Input"], t["Value"] = "", "", pd.Series([""] * len(t), dtype=object)
+    t = t.astype(object)
+    inputs = [("Required lean %, 2-pick Power", "=L5+L7"),
+              ("Required lean %, 5-6 pick Flex", "=L6+L7"),
+              ("", ""),
+              ("Break-even per pick, 2-pick Power (3x)", POWER_BE),
+              ("Break-even per pick, 5-6 pick Flex", FLEX_BE),
+              ("Safety margin (learned by the bot from your Prop Log)", round(float(pp_margin), 4)),
+              ("Source: PrizePicks payout tables; check current payouts in the app", "")]
+    for i, (label, val) in enumerate(inputs):
+        t.loc[i, "Input"], t.loc[i, "Value"] = label, val
+    return t
+
+CHECKER_COLS = ["Player", "Stat", "Line", "Lean", "Lean %", "Over %", "Under %", "Projection", "Fair Line",
+                "Clears 2-Pick Power", "Clears Flex", "Pos", "Group", "Model Row", "Dist", "x", "Center", "Spread"]
+
+
+def checker_row(i, player="", stat="", line=""):
+    P, M = f"'{PROJ_TAB}'", f"'{MODELS_TAB}'"
+    return [
+        player, stat, line,
+        f'=IF($F{i}="",IF($L{i}="not found","player not found",IF(AND($A{i}<>"",$B{i}<>"",$N{i}=""),"no model for this stat","")),IF($F{i}>=0.5,"OVER","UNDER"))',
+        f'=IF($F{i}="","",MAX($F{i},$G{i}))',
+        f'=IF(OR($C{i}="",$Q{i}=""),"",IF($O{i}="poisson",1-POISSON(FLOOR($C{i},1),MAX($Q{i},0.0001),TRUE),'
+        f'IF($O{i}="sqrtnormal",1-NORMDIST(SQRT(MAX($C{i},0)),$Q{i},$R{i},TRUE),1-NORMDIST($C{i},$Q{i},$R{i},TRUE))))',
+        f'=IF($F{i}="","",1-$F{i})',
+        f'=IF($N{i}="","",IFERROR(INDEX({P}!$A:$AZ,MATCH($A{i},{P}!$A:$A,0),MATCH($B{i},{P}!$1:$1,0)),""))',
+        f'=IF($Q{i}="","",IF($O{i}="sqrtnormal",$Q{i}^2,$Q{i}))',
+        f'=IF($E{i}="","",IF($E{i}>={M}!$L$2,"YES","no"))',
+        f'=IF($E{i}="","",IF($E{i}>={M}!$L$3,"YES","no"))',
+        f'=IF($A{i}="","",IFERROR(INDEX({P}!$B:$B,MATCH($A{i},{P}!$A:$A,0)),"not found"))',
+        f'=IF(OR($L{i}="",$L{i}="not found"),"",IF($L{i}="QB","QB",IF($L{i}="RB","RB","WR/TE")))',
+        f'=IF(OR($M{i}="",$B{i}=""),"",IFERROR(MATCH($M{i}&"|"&$B{i},{M}!$I:$I,0),""))',
+        f'=IF($N{i}="","",INDEX({M}!$C:$C,$N{i}))',
+        f'=IF(OR($H{i}="",$O{i}=""),"",IF($O{i}="sqrtnormal",SQRT(MAX($H{i},0)),MAX($H{i},0)))',
+        f'=IF($P{i}="","",MAX(INDEX({M}!$D:$D,$N{i})+INDEX({M}!$E:$E,$N{i})*$P{i},0))',
+        f'=IF($P{i}="","",MAX(INDEX({M}!$F:$F,$N{i})+INDEX({M}!$G:$G,$N{i})*$P{i},INDEX({M}!$H:$H,$N{i})))',
+    ]
+
+
+def checker_tab(projections, n_rows=200):
+    """You fill Player / Stat / Line (yellow). Formulas (Google Sheets and Excel) do the rest,
+    from the Player Projections and Stat Models tabs."""
+    examples = []
+    for stat in ["Pass Yards", "Receiving Yards", "Rush Yards", "Receptions"]:
+        top = projections.sort_values(stat, ascending=False).head(1)
+        for _, b in top.iterrows():
+            examples.append((b.Player, stat, float(np.floor(b[stat] * 0.9)) + 0.5))
+    rows = [checker_row(i, *(examples[i - 2] if i - 2 < len(examples) else ())) for i in range(2, n_rows + 2)]
+    return pd.DataFrame(rows, columns=CHECKER_COLS)
+
+def best_bets_tab():
+    path = OUTPUT / "best_bets.csv"
+    b = pd.read_csv(path) if path.exists() and path.stat().st_size > 5 else pd.DataFrame()
+    if b.empty:
+        return pd.DataFrame({"Note": ["No bet clears the learned edge threshold right now. That is a normal result."]})
+    return pd.DataFrame({
+        "Game": b.game, "Kickoff": b.kickoff, "Type": b.type, "Bet": b.side, "Fair %": r(100 * b.model_prob),
+        "Price ¢": r(100 * b.price), "Edge (pts)": r(100 * b.edge), "Stake (% bankroll)": r(100 * b.stake, 2),
+        "Liquidity $": b.liquidity, "Note": b.note.fillna(""),
+    })
+
+
+def learning_tab():
+    path = OUTPUT / "learning_report.csv"
+    return pd.read_csv(path) if path.exists() else pd.DataFrame({"Note": ["Learner has not run yet"]})
+
+
+def team_tab(tg):
+    snap = first_unplayed(tg, "team").set_index("team")
+    cur = tg[(tg.season == CURRENT_SEASON) & tg.played]
+    rec = cur.groupby("team").agg(W=("win", lambda s: int((s == 1).sum())), L=("win", lambda s: int((s == 0).sum())),
+                                  PF=("points_for", "mean"), PA=("points_against", "mean"))
+    elo = pd.read_csv(PROCESSED / "elo_current.csv", index_col="team").elo
+    t = rec.join(snap[["form_off_epa_play", "form_def_epa_play", "form_points_for", "form_points_against",
+                       "form_turnovers", "form_takeaways"]]).join(elo).reset_index()
+    out = pd.DataFrame({
+        "Team": t.team, "Elo": r(t.elo, 0), "Record": t.W.astype(str) + "-" + t.L.astype(str),
+        "PPG": r(t.PF), "Opp PPG": r(t.PA), "Point Diff/G": r(t.PF - t.PA),
+        "Recent Off EPA/play": r(t.form_off_epa_play, 3), "Recent Def EPA/play": r(t.form_def_epa_play, 3),
+        "Off Rank": t.form_off_epa_play.rank(ascending=False).astype("Int64"),
+        "Def Rank": t.form_def_epa_play.rank(ascending=True).astype("Int64"),
+        "Recent PPG": r(t.form_points_for), "Recent Opp PPG": r(t.form_points_against),
+        "Turnovers/G (recent)": r(t.form_turnovers, 2), "Takeaways/G (recent)": r(t.form_takeaways, 2),
+    })
+    out.insert(0, "Power Rank", out.Elo.rank(ascending=False, method="first").astype(int))
+    return out.sort_values("Power Rank")
+
+
+def dvp_tab(dvp):
+    dvp = dvp.copy()
+    dvp["kickoff"] = pd.to_datetime(dvp.kickoff)
+    dvp["season"] = dvp.kickoff.dt.year.where(dvp.kickoff.dt.month >= 8, dvp.kickoff.dt.year - 1)
+    snap = first_unplayed(dvp, ["defense", "position"])
+    wide = snap.pivot(index="defense", columns="position", values="dvp_fantasy_points_ppr")
+    t = pd.DataFrame({"Defense": wide.index})
+    for pos in ["QB", "RB", "WR", "TE"]:
+        t[f"{pos} PPR Allowed"] = r(wide[pos].values)
+        t[f"{pos} Rank (1=toughest)"] = wide[pos].rank(ascending=True).astype("Int64").values
+    return t.sort_values("Defense")
+
+
+def injury_tab(inj):
+    cur = inj[inj.season == CURRENT_SEASON]
+    if cur.empty:
+        return pd.DataFrame()
+    latest = cur.groupby("team").week.transform("max")
+    cur = cur[(cur.week == latest) & cur.report_status.notna()]
+    return cur.rename(columns={"team": "Team", "week": "Week", "full_name": "Player", "position": "Pos",
+                               "report_status": "Status", "report_primary_injury": "Injury",
+                               "practice_status": "Practice"})[["Team", "Week", "Player", "Pos", "Status", "Injury", "Practice"]] \
+        .sort_values(["Team", "Status"])
+
+
+def accuracy_tab(report):
+    t = report["team"]
+    rows = [
+        ["Games", "Margin error (pts, avg)", t["result"]["cv_mae_blend"], t["result"]["cv_mae_vegas"], "Vegas spread", t["result"]["games"], "", ""],
+        ["Games", "Total error (pts, avg)", t["total"]["cv_mae_blend"], t["total"]["cv_mae_vegas"], "Vegas total", t["total"]["games"], "", ""],
+        ["Games", "Stats-only margin error (pts)", t["result"]["cv_mae_model"], t["result"]["cv_mae_vegas"], "Vegas spread", t["result"]["games"], "", ""],
+        ["Games", "Win prob Brier (lower=better)", t["win_prob"]["brier_model"], t["win_prob"]["brier_vegas_novig"], "Vegas no-vig", t["win_prob"]["games"], "", ""],
+        ["Games", "Winner accuracy", t["win_prob"]["winner_accuracy"], t["win_prob"]["vegas_winner_accuracy"], "Vegas favorite", t["win_prob"]["games"], "", ""],
+        ["Games", "Weight on stats model vs Vegas (margin | total)", t["result"]["model_weight"], t["total"]["model_weight"], "learned by cross-validation", "", "", ""],
+    ]
+    for k, v in report["players"].items():
+        rows.append(["Props", f"{k}: probability Brier (lower=better)", v["brier"], v["brier_coinflip"],
+                     "base rate" if "Anytime" in k else "coin flip", v["rows"], v["confident_picks"], v["confident_hit_rate"]])
+    df = pd.DataFrame(rows, columns=["Area", "Metric", "Model", "Benchmark", "Benchmark Is", "Sample",
+                                     "Confident Picks (≥58%)", "Confident Hit Rate"])
+    for c in ["Model", "Benchmark", "Confident Hit Rate"]:
+        df[c] = pd.to_numeric(df[c], errors="coerce").round(3)
+    return df
+
+
+def overview_tab(report, manifest, week, prop_log):
+    t = report["team"]
+    graded = prop_log[prop_log.result.isin(["HIT", "MISS"])] if len(prop_log) else prop_log
+    record = (f"{(graded.result == 'HIT').sum()}-{(graded.result == 'MISS').sum()} "
+              f"({100 * (graded.result == 'HIT').mean():.1f}%)" if len(graded) else "no graded picks yet")
+    return pd.DataFrame([
+        ["Last updated (UTC)", datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")],
+        ["Data collected (UTC)", manifest.get("collected_at", "")[:16].replace("T", " ")],
+        ["Seasons in data", f"{min(SEASONS)}–{max(SEASONS)}"],
+        ["Predicting", f"{CURRENT_SEASON} Week {week}"],
+        ["Your Prop Checker record", record],
+        ["", ""],
+        ["How to use: PrizePicks", "Type Player / Stat / Line into the yellow cells of Prop Checker (player names as in Player "
+                                   "Projections; Stat has a dropdown). A pick clears when Lean % beats the break-even "
+                                   f"({POWER_BE:.1%} per pick for 2-pick Power, ~{FLEX_BE:.1%} for 5-6 pick Flex) plus the "
+                                   "safety margin the bot learns from your Prop Log (see Stat Models). Below that, skip."],
+        ["How to use: Polymarket", "Polymarket Edges lists bets where the fair probability beats the price to buy. "
+                                    "Edge is before Polymarket's fees; game markets are shown only with "
+                                    f"≥ ${POLYMARKET_MIN_LIQUIDITY:,.0f} liquidity. Player-prop markets there are very thin."],
+        ["Fair game odds", f"Vegas line + {t['result']['model_weight']:.0%} weight on the stats model (weight learned from "
+                           f"~{t['result']['games']:,} games), using the real historical spread of outcomes (keeps key numbers 3 and 7)."],
+        ["Prop probabilities", "Gradient-boosted projections plus a fitted outcome distribution per stat (skewed for yardage). "
+                               "Model Accuracy shows how often ≥58% picks hit on held-out games."],
+        ["How the bots learn", "Every prediction is stored and graded after the game (see Learning). A per-stat correction "
+                               "for predictions that run high, low, too tight or too wide goes live only after it beats the "
+                               "baseline in a week-by-week self-test. Weekly, five model settings compete on games they were "
+                               "not trained on and a challenger replaces the champion only if it is at least 1% better. Bet "
+                               "thresholds tighten if Best Bets lose money or the price moves against them, and relax when "
+                               "they win with good closing prices."],
+        ["", ""],
+        ["Best Bets", "Polymarket bets that clear the learned edge threshold, with a suggested stake (% of bankroll, fractional Kelly)"],
+        ["Learning", "Scoreboard of graded predictions, learned corrections, champion models and the decision thresholds"],
+        ["Game Predictions", "Pick, fair win %, Vegas no-vig %, Polymarket price, fair / Vegas / stats-only spread and total, form, weather, head-to-head, injuries"],
+        ["Polymarket Edges", "Polymarket NFL markets with at least 1 point of edge vs fair value, best first (game markets priced 10-90¢; player props need $100+ liquidity)"],
+        ["Player Projections", "Projected average for every PrizePicks stat, fantasy floor/ceiling, anytime TD %, snap %, usage, vacated teammate usage, matchup"],
+        ["Prop Checker", "Your workspace: enter PrizePicks lines, get over/under %, fair line and whether it beats break-even (the bot never overwrites it)"],
+        ["Prop Log", "Every line you checked, auto-graded after the game, so you can see your real hit rate"],
+        ["Team Power / Defense vs Position / Injuries", "Context for matchups"],
+        ["Model Accuracy", "Held-out accuracy and calibration, vs Vegas and coin-flip benchmarks"],
+        ["Stat Models", "Outcome-distribution settings per stat (used by Prop Checker) and the PrizePicks break-even inputs"],
+        ["Prediction Log", "Every game prediction, auto-graded"],
+        ["", ""],
+        ["Important", "Back-tested hit rates use lines built from player averages; real PrizePicks lines are sharper, so expect lower. Polymarket player-prop markets are thin, so their prices move with small orders. "
+                      "Track the Prop Log before staking real money, bet only what you can afford to lose, and follow your state's laws."],
+    ], columns=["Item", "Detail"])
+
+
+# ------------------------------------------------------------------ logs
+def update_log(existing: pd.DataFrame, pred: pd.DataFrame, games: pd.DataFrame) -> pd.DataFrame:
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")
+    new = pd.DataFrame({
+        "game_id": pred.game_id, "logged_at": now, "season": pred.season, "week": pred.week,
+        "away": pred.away_team, "home": pred.home_team,
+        "pick": np.where(pred.home_win_prob >= 0.5, pred.home_team, pred.away_team),
+        "win_pct": r(100 * np.maximum(pred.home_win_prob, 1 - pred.home_win_prob)),
+        "model_home_margin": r(pred.pred_margin), "vegas_home_margin": pred.spread_line,
+        "model_total": r(pred.pred_total), "vegas_total": pred.total_line,
+    })
+    log = existing.copy() if not existing.empty else pd.DataFrame(columns=list(new.columns))
+    res = games.set_index("game_id")
+    played_ids = set(res.index[res.played.astype(bool)])
+    # Keep the last pre-game prediction; never overwrite games already played.
+    log = pd.concat([log[~log.game_id.isin(new.game_id[~new.game_id.isin(played_ids)])],
+                     new[~new.game_id.isin(played_ids)]], ignore_index=True)
+    played = log.game_id.isin(played_ids)
+    log["actual_home_margin"] = log.game_id.map(res.result).where(played, "")
+    log["actual_total"] = log.game_id.map(res.total).where(played, "")
+    winner = pd.Series(np.where(res.result > 0, res.home_team, res.away_team), index=res.index)
+    log["pick_correct"] = np.where(played, np.where(log.pick == log.game_id.map(winner), "✔", "✘"), "")
+    log["season"] = pd.to_numeric(log.season)
+    log["week"] = pd.to_numeric(log.week)
+    return log.sort_values(["season", "week", "game_id"])
+
+
+PROP_LOG_COLS = ["season", "week", "logged_at", "player", "stat", "line", "lean", "lean_pct", "projection", "actual", "result"]
+
+
+def update_prop_log(existing, checker_entries, players_all, week):
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")
+    log = existing.copy() if len(existing) else pd.DataFrame(columns=PROP_LOG_COLS)
+    if len(checker_entries) and "Lean %" in checker_entries:
+        e = checker_entries.copy()
+        e = e[(e.Player.astype(str).str.strip() != "") & (e.Line.astype(str).str.strip() != "")]
+        lean_pct = pd.to_numeric(e["Lean %"].astype(str).str.rstrip("%"), errors="coerce")
+        lean_pct = np.where(lean_pct > 1, lean_pct, lean_pct * 100)
+        new = pd.DataFrame({"season": CURRENT_SEASON, "week": week, "logged_at": now, "player": e.Player.str.strip(),
+                            "stat": e.Stat.str.strip(), "line": pd.to_numeric(e.Line, errors="coerce"),
+                            "lean": e.Lean, "lean_pct": np.round(lean_pct, 1),
+                            "projection": pd.to_numeric(e.Projection, errors="coerce").round(1), "actual": "", "result": ""})
+        new = new[new.lean.isin(["OVER", "UNDER"])]
+        for c in ["season", "week", "line"]:
+            log[c] = pd.to_numeric(log[c], errors="coerce")
+        key = ["season", "week", "player", "stat", "line"]
+        graded = log.result.isin(["HIT", "MISS", "PUSH"])
+        keys_new = set(map(tuple, new[key].values))
+        keys_graded = set(map(tuple, log.loc[graded, key].values))
+        log = pd.concat([log[graded | ~log[key].apply(tuple, axis=1).isin(keys_new)],
+                         new[~new[key].apply(tuple, axis=1).isin(keys_graded)]], ignore_index=True)
+    if not len(log):
+        return pd.DataFrame(columns=PROP_LOG_COLS)
+    # Grade anything whose game has been played.
+    pa = players_all[players_all.played == True].copy()  # noqa: E712
+    pa["name"] = pa.player_display_name.str.lower().str.strip()
+    pa = pa.drop_duplicates(["name", "season", "week"]).set_index(["name", "season", "week"])
+    actuals, results = [], []
+    for row in log.itertuples():
+        col = STAT_COLUMNS.get(str(row.stat))
+        k = (str(row.player).lower().strip(), int(row.season), int(row.week))
+        if row.result in ("HIT", "MISS", "PUSH") or col is None or k not in pa.index:
+            actuals.append(row.actual)
+            results.append(row.result)
+            continue
+        a = float(pa.loc[k, col]) if pd.notna(pa.loc[k, col]) else 0.0
+        line = float(row.line)
+        actuals.append(a)
+        results.append("PUSH" if a == line else ("HIT" if (a > line) == (row.lean == "OVER") else "MISS"))
+    log["actual"], log["result"] = actuals, results
+    return log[PROP_LOG_COLS].sort_values(["season", "week", "player"])
+
+
+# ----------------------------------------------------------- writers
+def clean(df) -> list[list]:
+    """Plain Python values (no NaN / numpy types) so the Sheets API accepts them."""
+    def cell(v):
+        if v is None or v is pd.NA or (isinstance(v, float) and not np.isfinite(v)):
+            return ""
+        return v.item() if isinstance(v, np.generic) else v
+    return [[cell(v) for v in row] for row in df.astype(object).values.tolist()]
+
+
+def write_xlsx(tabs, path):
+    from openpyxl.styles import Font, PatternFill
+    from openpyxl.utils import get_column_letter
+    with pd.ExcelWriter(path, engine="openpyxl") as xw:
+        for name in [n for n in TAB_ORDER if n in tabs] + [n for n in tabs if n not in TAB_ORDER]:
+            df = tabs[name]
+            df.to_excel(xw, sheet_name=name, index=False)
+            ws = xw.sheets[name]
+            ws.freeze_panes = "B2"
+            if len(df) and name != CHECKER_TAB:
+                ws.auto_filter.ref = ws.dimensions
+            for cell in ws[1]:
+                cell.font = Font(bold=True, color="FFFFFF")
+                cell.fill = PatternFill("solid", fgColor="013369")
+            for i, c in enumerate(df.columns, 1):
+                sample = [len(str(v)) for v in df[c].head(200) if not str(v).startswith("=")]
+                ws.column_dimensions[get_column_letter(i)].width = min(max([len(str(c))] + sample) + 2, 60)
+            if name == CHECKER_TAB:
+                for row in ws.iter_rows(min_row=2, min_col=5, max_col=7):
+                    for cell in row:
+                        cell.number_format = "0.0%"
+                for row in ws.iter_rows(min_row=2, max_row=len(df) + 1, min_col=1, max_col=3):
+                    for cell in row:
+                        cell.fill = PatternFill("solid", fgColor="FFF7CC")
+                ws.column_dimensions.group("L", "R", outline_level=1, hidden=False)
+            if name == MODELS_TAB:
+                for row in ws.iter_rows(min_row=2, max_row=7, min_col=12, max_col=12):
+                    for cell in row:
+                        cell.number_format = "0.0%"
+                        cell.font = Font(color="0000FF")
+
+
+def report_to_github(text: str):
+    """Show a message on the GitHub Actions run summary page (and in the log)."""
+    print(text)
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a") as f:
+            f.write(text + "\n")
+
+
+def keyless_available() -> bool:
+    """True when GitHub Actions has signed in to Google with Workload Identity Federation
+    (google-github-actions/auth writes a short-lived credentials file; no key is stored)."""
+    return bool(os.environ.get("GOOGLE_APPLICATION_CREDENTIALS"))
+
+
+def sheets_configured() -> bool:
+    return bool(SPREADSHEET_ID and (keyless_available() or GOOGLE_CREDS_JSON))
+
+
+def gsheet():
+    import gspread
+    from google.auth.exceptions import GoogleAuthError
+    scopes = ["https://www.googleapis.com/auth/spreadsheets"]
+    if keyless_available():
+        from google.auth import identity_pool
+        info = json.loads(open(os.environ["GOOGLE_APPLICATION_CREDENTIALS"]).read())
+        c = identity_pool.Credentials.from_info(info, scopes=scopes)  # signs in on first use, not here
+        email = os.environ.get("GCP_SERVICE_ACCOUNT", "the service account in the workflow")
+        how = "keyless (Workload Identity Federation)"
+    else:
+        from google.oauth2.service_account import Credentials
+        creds = json.loads(GOOGLE_CREDS_JSON)
+        if "private_key" in creds:
+            creds["private_key"] = creds["private_key"].replace("\\n", "\n")
+        email = creds.get("client_email", "(no client_email in GOOGLE_CREDS_JSON)")
+        c = Credentials.from_service_account_info(creds, scopes=scopes)
+        how = "service-account key (GOOGLE_CREDS_JSON)"
+    print(f"Publisher: writing to Google Sheets as {email} via {how}")
+    try:
+        return gspread.authorize(c).open_by_key(SPREADSHEET_ID)
+    except (gspread.exceptions.APIError, gspread.exceptions.SpreadsheetNotFound, PermissionError) as e:
+        report_to_github(
+            "## The bot can't open the NFL Spreadsheet yet\n\n"
+            f"Share the sheet with this service account as **Editor**:\n\n`{email}`\n\n"
+            "Open the sheet, click Share, paste the address, choose Editor, untick Notify people, and Send. "
+            "Also check that the Google Sheets API is enabled in the Google Cloud project and that the "
+            "NFL_SPREADSHEET_ID secret is the ID from the sheet's URL. Then re-run this workflow.\n\n"
+            f"Google's response: {e}")
+        raise SystemExit(1)
+    except GoogleAuthError as e:
+        fix = ("Check the Workload Identity setup: the GCP_WORKLOAD_IDENTITY_PROVIDER variable must be the provider "
+               "name printed by the setup commands, the provider must allow this repository, and the service account "
+               "must grant roles/iam.workloadIdentityUser to it. The IAM Service Account Credentials API must be enabled."
+               if keyless_available() else
+               "The key in the GOOGLE_CREDS_JSON secret was refused (deleted, disabled or incomplete). If your project "
+               "blocks key creation, use keyless sign-in instead (see nfl_predictor/README.md).")
+        report_to_github(f"## Google rejected the bot's login\n\nAccount: `{email}`.\n\n{fix}\n\nGoogle's response: {e}")
+        raise SystemExit(1)
+
+
+def read_tab(sh, name) -> pd.DataFrame:
+    try:
+        values = sh.worksheet(name).get_all_values()
+    except Exception:
+        return pd.DataFrame()
+    return pd.DataFrame(values[1:], columns=values[0]) if values else pd.DataFrame()
+
+
+HEADER_FMT = {"textFormat": {"bold": True, "foregroundColor": {"red": 1, "green": 1, "blue": 1}},
+              "backgroundColor": {"red": 0.0, "green": 0.2, "blue": 0.41}}
+
+
+def write_gsheet(sh, tabs, checker):
+    existing = {ws.title: ws for ws in sh.worksheets()}
+    for name, df in tabs.items():
+        values = [list(df.columns)] + clean(df)
+        ws = existing.get(name) or sh.add_worksheet(title=name, rows=max(len(values) + 10, 50), cols=max(len(df.columns), 5))
+        ws.clear()
+        ws.resize(rows=max(len(values), 2), cols=max(len(df.columns), 2))
+        ws.update(values, "A1", value_input_option="USER_ENTERED")
+        ws.freeze(rows=1)
+        ws.format("1:1", HEADER_FMT)
+        if len(df) > 1:
+            ws.set_basic_filter()  # sortable / filterable columns over the new data
+    if CHECKER_TAB not in existing:  # created once; afterwards it belongs to the user
+        values = [list(checker.columns)] + clean(checker)
+        ws = sh.add_worksheet(title=CHECKER_TAB, rows=len(values) + 5, cols=len(checker.columns))
+        ws.update(values, "A1", value_input_option="USER_ENTERED")
+        ws.freeze(rows=1)
+        ws.format("1:1", HEADER_FMT)
+        ws.format(f"E2:G{len(values)}", {"numberFormat": {"type": "PERCENT", "pattern": "0.0%"}})
+        ws.format(f"A2:C{len(values)}", {"backgroundColor": {"red": 1, "green": 0.97, "blue": 0.8}})
+        sh.batch_update({"requests": [
+            {"setDataValidation": {"range": {"sheetId": ws.id, "startRowIndex": 1, "endRowIndex": len(values),
+                                             "startColumnIndex": 1, "endColumnIndex": 2},
+                                   "rule": {"condition": {"type": "ONE_OF_LIST",
+                                                          "values": [{"userEnteredValue": s} for s in sorted(STAT_COLUMNS)]},
+                                            "showCustomUi": True, "strict": False}}},
+            {"addDimensionGroup": {"range": {"sheetId": ws.id, "dimension": "COLUMNS", "startIndex": 11, "endIndex": 18}}}]})
+    models_ws = {w.title: w for w in sh.worksheets()}.get(MODELS_TAB)
+    if models_ws:
+        models_ws.format("L2:L7", {"numberFormat": {"type": "PERCENT", "pattern": "0.0%"},
+                                   "textFormat": {"foregroundColor": {"red": 0, "green": 0, "blue": 1}}})
+    if "Sheet1" in existing and "Sheet1" not in tabs and len(sh.worksheets()) > 1:
+        sh.del_worksheet(existing["Sheet1"])
+    wss = {ws.title: ws for ws in sh.worksheets()}
+    sh.reorder_worksheets([wss[n] for n in TAB_ORDER if n in wss] + [w for n, w in wss.items() if n not in TAB_ORDER])
+
+
+def build():
+    """Build every tab. Returns (tabs owned by the bot, the Prop Checker template)."""
+    games = pd.read_csv(PROCESSED / "games.csv")
+    tg = pd.read_csv(PROCESSED / "team_games.csv", parse_dates=["kickoff"])
+    dvp = pd.read_csv(PROCESSED / "dvp.csv")
+    inj = pd.read_csv(PROCESSED / "injuries.csv")
+    players_all = pd.read_csv(PROCESSED / "player_games.csv", low_memory=False,
+                              usecols=["player_id", "player_display_name", "season", "week", "opponent_team", "played"]
+                              + list(STAT_COLUMNS.values()))
+    pred = pd.read_csv(OUTPUT / "game_predictions.csv")
+    proj = pd.read_csv(OUTPUT / "player_projections.csv", low_memory=False)
+    dists = pd.read_csv(OUTPUT / "prop_distributions.csv")
+    edges_path = OUTPUT / "polymarket_edges.csv"
+    edges = pd.read_csv(edges_path) if edges_path.exists() and edges_path.stat().st_size > 5 else pd.DataFrame()
+    report = json.loads((OUTPUT / "model_report.json").read_text())
+    manifest_path = PROCESSED.parent / "raw" / "manifest.json"
+    manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
+    week = report.get("week")
+
+    sh = gsheet() if sheets_configured() else None
+    if sh:
+        old_log, old_props, entries = read_tab(sh, LOG_TAB), read_tab(sh, PROP_LOG_TAB), read_tab(sh, CHECKER_TAB)
+    else:
+        old_log = pd.read_csv(LOG_CSV) if LOG_CSV.exists() else pd.DataFrame()
+        old_props = pd.read_csv(PROP_LOG_CSV, keep_default_na=False) if PROP_LOG_CSV.exists() else pd.DataFrame()
+        entries = pd.DataFrame()
+    log = update_log(old_log, pred, games)
+    prop_log = update_prop_log(old_props, entries, players_all, week)
+    log.to_csv(LOG_CSV, index=False)
+    prop_log.to_csv(PROP_LOG_CSV, index=False)
+
+    eligible = eligible_players(proj, inj)
+    stat_models = pd.read_csv(OUTPUT / "stat_models.csv")
+    learner_state = __import__("bot_learner").state()
+    projections = player_tab(eligible, dists, players_all)
+    tabs = {
+        "Overview": overview_tab(report, manifest, week, prop_log),
+        "Best Bets": best_bets_tab(),
+        "Learning": learning_tab(),
+        "Game Predictions": game_tab(pred, games, inj, edges),
+        "Polymarket Edges": edges_tab(edges),
+        PROJ_TAB: projections,
+        PROP_LOG_TAB: prop_log,
+        "Team Power": team_tab(tg),
+        "Defense vs Position": dvp_tab(dvp),
+        "Injuries": injury_tab(inj),
+        "Model Accuracy": accuracy_tab(report),
+        MODELS_TAB: models_tab(stat_models, learner_state["decisions"]["pp_margin"]),
+        LOG_TAB: log,
+    }
+    return tabs, checker_tab(projections), sh
+
+
+def run():
+    tabs, checker, sh = build()
+    xlsx = OUTPUT / "NFL_Matchup_Predictor.xlsx"
+    write_xlsx({**tabs, CHECKER_TAB: checker}, xlsx)
+    print(f"Publisher: wrote {xlsx}")
+    if sh:
+        write_gsheet(sh, tabs, checker)
+        print(f"Publisher: updated Google Sheet {SPREADSHEET_ID}")
+    else:
+        missing = [n for n, v in [("NFL_SPREADSHEET_ID", SPREADSHEET_ID),
+                                  ("Google sign-in (GCP_WORKLOAD_IDENTITY_PROVIDER variable, or GOOGLE_CREDS_JSON)",
+                                   keyless_available() or GOOGLE_CREDS_JSON)] if not v]
+        msg = f"Google Sheets skipped: missing {', '.join(missing)}. The Excel file was still written."
+        if os.environ.get("GITHUB_ACTIONS"):
+            report_to_github("## " + msg + "\n\nAdd the missing repository secret under Settings, "
+                             "Secrets and variables, Actions, then re-run this workflow.")
+        else:
+            print("Publisher: " + msg)
+
+
+if __name__ == "__main__":
+    run()
