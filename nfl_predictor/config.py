@@ -58,3 +58,14 @@ STAT_COLUMNS = {
     "Receiving Yards": "receiving_yards", "Targets": "targets", "Rush+Rec Yds": "rush_rec_yards",
     "Rush+Rec TDs": "total_tds", "Fantasy Score": "fantasy_pp",
 }
+
+# ------------------------------------------------------------------ Picker bot
+# Simulated starting balance for each platform account (clamped to $50-$100).
+PICKER_BANKROLL = float(min(max(float(os.environ.get("PICKER_BANKROLL", 100)), 50), 100))
+# PrizePicks standard payout multipliers (vary by state and over time; update here if yours differ).
+PP_POWER = {2: 3.0, 3: 5.0, 4: 10.0, 5: 20.0, 6: 37.5}
+PP_FLEX = {3: {3: 2.25, 2: 1.25}, 4: {4: 5.0, 3: 1.5}, 5: {5: 10.0, 4: 2.0, 3: 0.4}, 6: {6: 25.0, 5: 2.0, 4: 0.4}}
+# Risk grade from the chance a slip returns more than its stake.
+RISK_GREEN_MIN, RISK_YELLOW_MIN = 0.45, 0.25
+STAKE_PCT = {"Green": 0.05, "Yellow": 0.03, "Red": 0.015}
+MAX_OPEN_EXPOSURE = 0.25  # never more than 25% of the balance riding at once

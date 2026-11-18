@@ -1,0 +1,86 @@
+name: NFL Picker
+
+# Bot 5: builds PrizePicks-style slips from your Lines Inbox (or the bot's Suggested Picks),
+# grades their risk, plays them in simulated PrizePicks and Polymarket accounts, and settles
+# them from final stats. Reuses the projections the main "NFL Matchup Predictor" run saves.
+on:
+  schedule:
+    - cron: '37 12 * * *'              # daily: settle finished slips, refresh proposals
+    - cron: '7,37 15-23 * * 0'         # Sundays every 30 min through the afternoon and evening
+    - cron: '7 0 * * 1'                # Sunday night game
+    - cron: '7,37 21-23 * * 1,4'       # Monday and Thursday evenings
+  workflow_dispatch:
+
+concurrency:
+  group: nfl-predictor               # never runs at the same time as the main pipeline (shared memory)
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  pick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NFL_MEMORY_DIR: ${{ github.workspace }}/model-memory
+      PICKER_BANKROLL: ${{ vars.PICKER_BANKROLL || '100' }}
+    defaults:
+      run:
+        working-directory: nfl_predictor
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: nfl_predictor/requirements.txt
+
+      - name: Install Python Dependencies
+        run: pip install -r requirements.txt
+
+      - name: Restore cached raw data
+        uses: actions/cache@v4
+        with:
+          path: nfl_predictor/data/raw
+          key: nfl-raw-${{ github.run_id }}
+          restore-keys: nfl-raw-
+
+      - name: Load model memory
+        working-directory: .
+        run: |
+          if git fetch --depth=1 origin nfl-model-memory 2>/dev/null; then
+            git worktree add model-memory FETCH_HEAD
+            git -C model-memory checkout -B nfl-model-memory
+          else
+            echo "No memory yet: run the NFL Matchup Predictor workflow first"; exit 1
+          fi
+
+      - name: Refresh stats, injuries and market prices
+        run: python bot_collector.py && python bot_compiler.py
+
+      - name: Sign in to Google (keyless)
+        if: vars.GCP_WORKLOAD_IDENTITY_PROVIDER != ''
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT || 'nfl-sheets-bot@nfl-predictor-515117.iam.gserviceaccount.com' }}
+
+      - name: Bot 5 - Build, place and settle slips
+        env:
+          GOOGLE_CREDS_JSON: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER == '' && secrets.GOOGLE_CREDS_JSON || '' }}
+          GCP_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT || 'nfl-sheets-bot@nfl-predictor-515117.iam.gserviceaccount.com' }}
+          NFL_SPREADSHEET_ID: ${{ secrets.NFL_SPREADSHEET_ID }}
+        run: python bot_picker.py
+
+      - name: Save model memory
+        if: always()
+        working-directory: model-memory
+        run: |
+          git add -A
+          if git diff --cached --quiet; then echo "No memory changes"; exit 0; fi
+          git -c user.name="nfl-picker-bot" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -qm "Picker update ${{ github.run_id }}"
+          git push origin nfl-model-memory

@@ -32,7 +32,7 @@ STAT_COLUMNS = {  # Prop Board label -> player_games column (for grading)
     "Receiving Yards": "receiving_yards", "Targets": "targets", "Rush+Rec Yds": "rush_rec_yards",
     "Rush+Rec TDs": "total_tds", "Fantasy Score": "fantasy_pp",
 }
-TAB_ORDER = ["Overview", "Suggested Picks", "Picks Record", "Best Bets", "Game Predictions", "Polymarket Edges", PROJ_TAB, CHECKER_TAB, PROP_LOG_TAB,
+TAB_ORDER = ["Overview", "Picker Slips", "Picker Account", "Lines Inbox", "Picker Legs", "Suggested Picks", "Picks Record", "Best Bets", "Game Predictions", "Polymarket Edges", PROJ_TAB, CHECKER_TAB, PROP_LOG_TAB,
              "Learning",
              "Team Power", "Defense vs Position", "Injuries", "Model Accuracy", MODELS_TAB, LOG_TAB]
 PROJ_STATS = ["Pass Yards", "Pass TDs", "Pass Attempts", "Pass Completions", "Interceptions", "Pass+Rush Yds",
@@ -387,6 +387,14 @@ def overview_tab(report, manifest, week, prop_log):
                                "thresholds tighten if Best Bets lose money or the price moves against them, and relax when "
                                "they win with good closing prices."],
         ["", ""],
+        ["Picker Slips", "Slips the Picker bot builds (2-6 picks, Power or Flex) with a risk grade: Green = 45%+ chance of "
+                         "profit, Yellow = 25-45%, Red = under 25%. Proposed early, placed within 4 hours of the first "
+                         "kickoff, then graded. Each slip is also played on Polymarket as single contracts."],
+        ["Picker Account", "Two simulated accounts (PrizePicks and Polymarket) starting at $100: balance, profit and loss, "
+                           "ROI, losses, largest drop, results by risk level, and the full ledger"],
+        ["Lines Inbox", "Paste your PrizePicks board here (Player / Stat / Line). The Picker scores every line and builds "
+                        "slips from them; if it is empty it uses the Suggested Picks lines. The bot never overwrites it."],
+        ["Picker Legs", "Every line the Picker scored, with its chance, projection and the nearest Polymarket line and price"],
         ["Suggested Picks", "Player-prop picks the bot makes this week: only those whose lean clears the 2-pick Power break-even plus the "
                             "learned safety margin, against Polymarket's line or the player's recent median. Stored before kickoff."],
         ["Picks Record", "Every suggested pick, graded HIT / MISS / PUSH / VOID from the final box score. Picks withdrawn before "
