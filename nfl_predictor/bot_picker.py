@@ -41,6 +41,7 @@ PLACE_WINDOW = timedelta(hours=4)
 POOL_SIZE = 12       # best legs considered for slips
 MAX_SLIPS = 6        # per slate, like a disciplined user
 LEG_REUSE = 2        # a leg can appear in at most two slips
+MAX_SHARED_LEGS = 1  # two slips may share at most one leg, so they are different bets
 TIER_QUOTA = {"Green": 3, "Yellow": 2, "Red": 1}
 PLATFORMS = ("PrizePicks", "Polymarket")
 INBOX_COLS = ["Player", "Stat", "Line", "Notes"]
@@ -122,7 +123,8 @@ def score_legs(dists: pd.DataFrame, inbox: pd.DataFrame, pp_margin: float) -> pd
             continue
         add(r, line, "Your board")
     if not rows:  # empty inbox: fall back to the bot's own Suggested Picks lines
-        sugg = picks.suggest(dists, pp_margin, 1.0, now_utc().strftime("%Y-%m-%d %H:%M"),
+        from bot_learner import MAX_TRUSTED_EDGE
+        sugg = picks.suggest(dists, pp_margin, MAX_TRUSTED_EDGE, now_utc().strftime("%Y-%m-%d %H:%M"),
                              proj_path=LATEST / "player_projections.csv")
         for s in sugg.itertuples():
             r = by_name.get((norm_name(s.player), s.stat))
@@ -182,6 +184,8 @@ def build_slips(legs: pd.DataFrame) -> pd.DataFrame:
                 continue
             if any(used.get(i, 0) >= LEG_REUSE for i in combo):
                 continue
+            if any(len(set(combo) & set(c[4])) > MAX_SHARED_LEGS for c in chosen):
+                continue
             chosen.append((ev, p_profit, p_all, mode, combo, tier))
             taken += 1
             for i in combo:
@@ -190,7 +194,9 @@ def build_slips(legs: pd.DataFrame) -> pd.DataFrame:
     for ev, p_profit, p_all, mode, combo, tier in chosen:
         lg = pool.iloc[list(combo)]
         key = "|".join(sorted(f"{r.game_id}:{r.player_id}:{r.stat}:{r.line}:{r.pick}" for r in lg.itertuples())) + mode
+        source = "Your board" if (lg.source == "Your board").all() else "Reference lines"
         rows.append({"slip_id": hashlib.sha1(key.encode()).hexdigest()[:10], "mode": mode, "n": len(lg), "risk": tier,
+                     "line_source": source,
                      "ev": round(ev, 4), "p_profit": round(p_profit, 4), "p_all": round(p_all, 4),
                      "earliest_kickoff": str(min(lg.kickoff.astype(str))),
                      "legs": lg.to_json(orient="records")})
@@ -290,7 +296,7 @@ def run(inbox: pd.DataFrame | None = None):
     slips = load_csv(SLIPS_FILE)
     ledger = load_csv(LEDGER_FILE, LEDGER_COLS)
     for c, d in [("slip_id", ""), ("mode", ""), ("n", 0), ("risk", ""), ("ev", np.nan), ("p_profit", np.nan),
-                 ("p_all", np.nan), ("earliest_kickoff", ""), ("legs", "[]"), ("status", ""), ("pm_basket", "[]"), ("pp_stake", 0.0), ("pm_cost", 0.0), ("placed_at", ""),
+                 ("p_all", np.nan), ("earliest_kickoff", ""), ("line_source", ""), ("legs", "[]"), ("status", ""), ("pm_basket", "[]"), ("pp_stake", 0.0), ("pm_cost", 0.0), ("placed_at", ""),
                  ("pm_coverage", ""), ("leg_results", ""), ("pp_payout", np.nan), ("pm_payout", np.nan), ("settled_at", "")]:
         if c not in slips:
             slips[c] = d
@@ -358,7 +364,7 @@ def slips_tab(slips) -> pd.DataFrame:
     legs = [json.loads(x) for x in s.legs]
     max_pay = [st * (PP_POWER[n] if m == "Power" else PP_FLEX[n][n]) for st, n, m in zip(s.pp_stake, s.n, s["mode"])]
     return pd.DataFrame({
-        "Status": s.status.str.title(), "Risk": s.risk, "Type": s["mode"] + " " + s.n.astype(int).astype(str) + "-pick",
+        "Status": s.status.str.title(), "Risk": s.risk, "Lines": s.line_source, "Type": s["mode"] + " " + s.n.astype(int).astype(str) + "-pick",
         "Legs": [leg_text(l) for l in legs], "Chance All Hit %": (100 * s.p_all).round(1),
         "Chance of Profit %": (100 * s.p_profit).round(1), "Expected Return per $1": s.ev.round(2),
         "First Kickoff (ET)": s.earliest_kickoff.astype(str).str[:16],
@@ -424,6 +430,13 @@ def account_tab(slips, ledger) -> pd.DataFrame:
                 add("By risk", f"{tier} slips: won / settled", f"{int((d.pp_payout > d.pp_stake).sum())} / {len(d)}",
                     f"{int((d.pm_payout > d.pm_cost).sum())} / {int((d.pm_cost > 0).sum())}",
                     f"PrizePicks net ${(d.pp_payout - d.pp_stake).sum():.2f}; Polymarket net ${(d.pm_payout - d.pm_cost).sum():.2f}")
+        for src in ("Your board", "Reference lines"):
+            d = done[done.line_source == src]
+            if len(d):
+                add("By line source", f"{src}: won / settled", f"{int((d.pp_payout > d.pp_stake).sum())} / {len(d)}",
+                    f"{int((d.pm_payout > d.pm_cost).sum())} / {int((d.pm_cost > 0).sum())}",
+                    f"PrizePicks net ${(d.pp_payout - d.pp_stake).sum():.2f}; Polymarket net ${(d.pm_payout - d.pm_cost).sum():.2f}"
+                    + ("" if src == "Your board" else " (practice: reference lines flatter results)"))
     if len(ledger):
         led = ledger.copy()
         led["balance"] = led.groupby("platform").amount.cumsum() + PICKER_BANKROLL
