@@ -520,7 +520,8 @@ def gsheet():
         how = "service-account key (GOOGLE_CREDS_JSON)"
     print(f"Publisher: writing to Google Sheets as {email} via {how}")
     try:
-        return gspread.authorize(c).open_by_key(SPREADSHEET_ID)
+        # BackOffHTTPClient waits and retries automatically if Google says "too many requests".
+        return gspread.authorize(c, http_client=gspread.BackOffHTTPClient).open_by_key(SPREADSHEET_ID)
     except (gspread.exceptions.APIError, gspread.exceptions.SpreadsheetNotFound, PermissionError) as e:
         report_to_github(
             "## The bot can't open the NFL Spreadsheet yet\n\n"
@@ -553,41 +554,73 @@ HEADER_FMT = {"textFormat": {"bold": True, "foregroundColor": {"red": 1, "green"
               "backgroundColor": {"red": 0.0, "green": 0.2, "blue": 0.41}}
 
 
+def grid(sheet_id, r0, r1, c0, c1):
+    return {"sheetId": sheet_id, "startRowIndex": r0, "endRowIndex": r1, "startColumnIndex": c0, "endColumnIndex": c1}
+
+
 def write_gsheet(sh, tabs, checker):
+    """Write every tab in a handful of batched API calls.
+
+    Google Sheets allows 60 write requests per minute per user. Writing tab by tab took
+    about 80 calls, so all clears, values and formatting are batched (about 5 calls in total)."""
     existing = {ws.title: ws for ws in sh.worksheets()}
+    to_create = [n for n in list(tabs) + [CHECKER_TAB] if n not in existing]
+    if to_create:
+        sh.batch_update({"requests": [{"addSheet": {"properties": {"title": n}}} for n in to_create]})
+        existing = {ws.title: ws for ws in sh.worksheets()}
+
+    # 1. Clear the bot's tabs (values only; the user's Prop Checker is never cleared).
+    sh.values_batch_clear(body={"ranges": [f"'{n}'" for n in tabs]})
+
+    # 2. Grid size, frozen header, header style and filters for every bot tab, in one call.
+    requests = []
     for name, df in tabs.items():
-        values = [list(df.columns)] + clean(df)
-        ws = existing.get(name) or sh.add_worksheet(title=name, rows=max(len(values) + 10, 50), cols=max(len(df.columns), 5))
-        ws.clear()
-        ws.resize(rows=max(len(values), 2), cols=max(len(df.columns), 2))
-        ws.update(values, "A1", value_input_option="USER_ENTERED")
-        ws.freeze(rows=1)
-        ws.format("1:1", HEADER_FMT)
-        if len(df) > 1:
-            ws.set_basic_filter()  # sortable / filterable columns over the new data
-    if CHECKER_TAB not in existing:  # created once; afterwards it belongs to the user
-        values = [list(checker.columns)] + clean(checker)
-        ws = sh.add_worksheet(title=CHECKER_TAB, rows=len(values) + 5, cols=len(checker.columns))
-        ws.update(values, "A1", value_input_option="USER_ENTERED")
-        ws.freeze(rows=1)
-        ws.format("1:1", HEADER_FMT)
-        ws.format(f"E2:G{len(values)}", {"numberFormat": {"type": "PERCENT", "pattern": "0.0%"}})
-        ws.format(f"A2:C{len(values)}", {"backgroundColor": {"red": 1, "green": 0.97, "blue": 0.8}})
-        sh.batch_update({"requests": [
-            {"setDataValidation": {"range": {"sheetId": ws.id, "startRowIndex": 1, "endRowIndex": len(values),
-                                             "startColumnIndex": 1, "endColumnIndex": 2},
-                                   "rule": {"condition": {"type": "ONE_OF_LIST",
-                                                          "values": [{"userEnteredValue": s} for s in sorted(STAT_COLUMNS)]},
-                                            "showCustomUi": True, "strict": False}}},
-            {"addDimensionGroup": {"range": {"sheetId": ws.id, "dimension": "COLUMNS", "startIndex": 11, "endIndex": 18}}}]})
-    models_ws = {w.title: w for w in sh.worksheets()}.get(MODELS_TAB)
-    if models_ws:
-        models_ws.format("L2:L7", {"numberFormat": {"type": "PERCENT", "pattern": "0.0%"},
-                                   "textFormat": {"foregroundColor": {"red": 0, "green": 0, "blue": 1}}})
-    if "Sheet1" in existing and "Sheet1" not in tabs and len(sh.worksheets()) > 1:
-        sh.del_worksheet(existing["Sheet1"])
-    wss = {ws.title: ws for ws in sh.worksheets()}
-    sh.reorder_worksheets([wss[n] for n in TAB_ORDER if n in wss] + [w for n, w in wss.items() if n not in TAB_ORDER])
+        ws = existing[name]
+        rows, cols = len(df) + 1, max(len(df.columns), 1)
+        props = ws._properties.get("gridProperties", {}) if hasattr(ws, "_properties") else {}
+        requests.append({"updateSheetProperties": {  # only ever grow, so existing filters stay valid
+            "properties": {"sheetId": ws.id, "gridProperties": {
+                "rowCount": max(rows + 1, props.get("rowCount", 0)),
+                "columnCount": max(cols, props.get("columnCount", 0)), "frozenRowCount": 1}},
+            "fields": "gridProperties.rowCount,gridProperties.columnCount,gridProperties.frozenRowCount"}})
+        requests.append({"repeatCell": {"range": grid(ws.id, 0, 1, 0, cols), "cell": {"userEnteredFormat": HEADER_FMT},
+                                        "fields": "userEnteredFormat.textFormat,userEnteredFormat.backgroundColor"}})
+        if len(df) > 1 and name != "Overview":
+            requests.append({"setBasicFilter": {"filter": {"range": grid(ws.id, 0, rows, 0, cols)}}})
+    if MODELS_TAB in tabs:
+        requests.append({"repeatCell": {"range": grid(existing[MODELS_TAB].id, 1, 7, 11, 12), "cell": {"userEnteredFormat": {
+            "numberFormat": {"type": "PERCENT", "pattern": "0.0%"},
+            "textFormat": {"foregroundColor": {"red": 0, "green": 0, "blue": 1}}}},
+            "fields": "userEnteredFormat.numberFormat,userEnteredFormat.textFormat.foregroundColor"}})
+    checker_new = CHECKER_TAB in to_create  # created once; afterwards it belongs to the user
+    if checker_new:
+        cid, n = existing[CHECKER_TAB].id, len(checker) + 1
+        requests += [
+            {"updateSheetProperties": {"properties": {"sheetId": cid, "gridProperties": {
+                "rowCount": n + 5, "columnCount": len(checker.columns), "frozenRowCount": 1}},
+                "fields": "gridProperties.rowCount,gridProperties.columnCount,gridProperties.frozenRowCount"}},
+            {"repeatCell": {"range": grid(cid, 0, 1, 0, len(checker.columns)), "cell": {"userEnteredFormat": HEADER_FMT},
+                            "fields": "userEnteredFormat.textFormat,userEnteredFormat.backgroundColor"}},
+            {"repeatCell": {"range": grid(cid, 1, n, 4, 7), "cell": {"userEnteredFormat": {
+                "numberFormat": {"type": "PERCENT", "pattern": "0.0%"}}}, "fields": "userEnteredFormat.numberFormat"}},
+            {"repeatCell": {"range": grid(cid, 1, n, 0, 3), "cell": {"userEnteredFormat": {
+                "backgroundColor": {"red": 1, "green": 0.97, "blue": 0.8}}}, "fields": "userEnteredFormat.backgroundColor"}},
+            {"setDataValidation": {"range": grid(cid, 1, n, 1, 2), "rule": {
+                "condition": {"type": "ONE_OF_LIST", "values": [{"userEnteredValue": s} for s in sorted(STAT_COLUMNS)]},
+                "showCustomUi": True, "strict": False}}},
+            {"addDimensionGroup": {"range": {"sheetId": cid, "dimension": "COLUMNS", "startIndex": 11, "endIndex": 18}}}]
+    if "Sheet1" in existing and "Sheet1" not in tabs and len(existing) > 1:
+        requests.append({"deleteSheet": {"sheetId": existing.pop("Sheet1").id}})
+    order = [n for n in TAB_ORDER if n in existing] + [n for n in existing if n not in TAB_ORDER]
+    requests += [{"updateSheetProperties": {"properties": {"sheetId": existing[n].id, "index": i}, "fields": "index"}}
+                 for i, n in enumerate(order)]
+    sh.batch_update({"requests": requests})
+
+    # 3. All values in one call.
+    data = [{"range": f"'{n}'!A1", "values": [list(df.columns)] + clean(df)} for n, df in tabs.items()]
+    if checker_new:
+        data.append({"range": f"'{CHECKER_TAB}'!A1", "values": [list(checker.columns)] + clean(checker)})
+    sh.values_batch_update(body={"valueInputOption": "USER_ENTERED", "data": data})
 
 
 def build():
