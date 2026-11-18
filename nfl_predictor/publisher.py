@@ -679,7 +679,8 @@ def write_gsheet(sh, tabs, checker):
     sh.batch_update({"requests": requests})
 
     # 3. All values in one call.
-    data = [{"range": f"'{n}'!A1", "values": [list(df.columns)] + clean(df)} for n, df in tabs.items()]
+    from sheet_style import blank_repeats
+    data = [{"range": f"'{n}'!A1", "values": [list(df.columns)] + clean(blank_repeats(n, df))} for n, df in tabs.items()]
     if checker_new:
         data.append({"range": f"'{CHECKER_TAB}'!A1", "values": [list(checker.columns)] + clean(checker)})
     sh.values_batch_update(body={"valueInputOption": "USER_ENTERED", "data": data})

@@ -546,7 +546,8 @@ def publish(slips, ledger, legs):
                                 "cell": {"userEnteredFormat": {}}, "fields": "userEnteredFormat.numberFormat"}}]
     sh.batch_update({"requests": req})
     sh.values_batch_update(body={"valueInputOption": "USER_ENTERED", "data": [
-        {"range": f"'{n}'!A1", "values": [list(df.columns)] + P.clean(df)} for n, df in tabs.items()]})
+        {"range": f"'{n}'!A1", "values": [list(df.columns)] + P.clean(__import__("sheet_style").blank_repeats(n, df))}
+        for n, df in tabs.items()]})
     slips_df = tabs[SLIPS_TAB]
     is_table = len(slips_df) > 0
     if is_table:
