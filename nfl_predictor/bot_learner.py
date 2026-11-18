@@ -41,7 +41,10 @@ CAL_PRIOR_N = 400        # shrinkage: a correction gets weight n / (n + CAL_PRIO
 VALIDATE_WEEKS = 8       # weeks of self-test before a correction may go live
 MIN_GAIN = 0.001         # required average improvement in log score per prediction
 RETUNE_EVERY = timedelta(days=6)
-PROMOTE_MARGIN = 0.01    # a challenger must beat the champion's error by at least 1%
+PROMOTE_MARGIN = 0.01    # a setting must beat the default's error by at least 1% ...
+PROMOTE_T = 2.0          # ... and the gain must be statistically clear (paired t-stat on held-out games)
+MAX_TRUSTED_EDGE = 0.15  # bigger gaps vs the market are far more often model error than opportunity
+PROP_MIN_LIQUIDITY_BEST = 1000  # player props need a real order book to be a Best Bet
 
 # Model settings that compete for each target.
 CANDIDATES = [
@@ -106,46 +109,46 @@ def champion(key: str) -> dict:
 
 
 def retune(hist: pd.DataFrame, st: dict):
-    """Champion/challenger: every candidate is trained on earlier seasons and scored on the
-    current season (time-ordered, never shuffled). The champion is replaced only when a
-    challenger is clearly better."""
+    """Champion/challenger on a time-ordered holdout (trained on earlier seasons, scored on the
+    current one). The default setting stays champion unless another setting beats it by at
+    least 1% AND the improvement is statistically clear (paired t-stat >= 2), so a lucky week
+    cannot swap models. Touchdown probabilities use the average of all settings instead."""
     import bot_predictor as bp
 
     changes = []
+    default = CANDIDATES[0]
     for group, positions in bp.GROUPS.items():
         h = hist[hist.position.isin(positions)]
-        targets = list(bp.PLAYER_TARGETS[positions[0]]) + ["anytime_td"]
-        for stat in targets:
+        for stat in bp.PLAYER_TARGETS[positions[0]]:
             key = f"{group}|{stat}"
-            is_td = stat == "anytime_td"
-            rows = h.assign(anytime_td=(h.total_tds.fillna(0) >= 1).astype(int)) if is_td else h[h[stat].notna()]
+            rows = h[h[stat].notna()]
             test_season = CURRENT_SEASON if (rows.season == CURRENT_SEASON).sum() >= 200 else CURRENT_SEASON - 1
             tr, te = rows[rows.season < test_season], rows[rows.season == test_season]
-            scores = {}
-            for cfg in CANDIDATES:
-                m = bp.fit_gbm(tr, stat, cfg, classifier=is_td)
-                if is_td:
-                    p = np.clip(m.predict_proba(te[bp.PLAYER_X])[:, 1], 1e-4, 1 - 1e-4)
-                    y = te[stat].values
-                    scores[cfg["name"]] = float(-np.mean(y * np.log(p) + (1 - y) * np.log(1 - p)))
-                else:
-                    scores[cfg["name"]] = float(np.mean(np.abs(m.predict(te[bp.PLAYER_X]).clip(0) - te[stat])))
-            current = st["registry"].get(key, CANDIDATES[0])
-            best = min(scores, key=scores.get)
-            entry = {**current, "score": scores[current["name"]], "scores": scores,
-                     "metric": "log loss" if is_td else "MAE", "tested_on": int(test_season)}
-            if best != current["name"] and scores[best] < scores[current["name"]] * (1 - PROMOTE_MARGIN):
-                new = next(c for c in CANDIDATES if c["name"] == best)
-                changes.append(f"{key}: {current['name']} -> {best} ({scores[current['name']]:.3f} -> {scores[best]:.3f})")
-                entry = {**new, "score": scores[best], "scores": scores, "metric": entry["metric"],
-                         "tested_on": int(test_season), "since": now_utc().date().isoformat(),
-                         "replaced": current["name"]}
-            entry.setdefault("since", current.get("since", now_utc().date().isoformat()))
-            st["registry"][key] = entry
+            errors = {cfg["name"]: np.abs(bp.fit_gbm(tr, stat, cfg).predict(te[bp.PLAYER_X]).clip(0) - te[stat].values)
+                      for cfg in CANDIDATES}
+            scores = {k: float(v.mean()) for k, v in errors.items()}
+            tstats = {}
+            for k, v in errors.items():
+                diff = errors[default["name"]] - v
+                sd = diff.std(ddof=1)
+                tstats[k] = float(diff.mean() / (sd / np.sqrt(len(diff)))) if sd > 0 else 0.0
+            eligible = [k for k in scores if k != default["name"] and tstats[k] >= PROMOTE_T
+                        and scores[k] < scores[default["name"]] * (1 - PROMOTE_MARGIN)]
+            pick = min(eligible, key=scores.get) if eligible else default["name"]
+            current = st["registry"].get(key, default)
+            cfg = next(c for c in CANDIDATES if c["name"] == pick)
+            if pick != current["name"]:
+                changes.append(f"{key}: {current['name']} -> {pick} (MAE {scores[current['name']]:.3f} -> "
+                               f"{scores[pick]:.3f}, t={tstats[pick]:.1f} vs default)")
+            st["registry"][key] = {**cfg, "score": scores[pick], "scores": scores, "tstats": tstats,
+                                   "metric": "MAE", "tested_on": int(test_season),
+                                   "since": current.get("since") if pick == current["name"] else now_utc().date().isoformat()}
+    for g in bp.GROUPS:
+        st["registry"].pop(f"{g}|anytime_td", None)  # TD odds now average every setting
     st["last_retune"] = now_utc().isoformat()
     st.setdefault("model_changes", []).extend(
         [{"date": now_utc().date().isoformat(), "change": c} for c in changes])
-    print(f"Learner: retuned {len(st['registry'])} models, {len(changes)} promoted")
+    print(f"Learner: retuned {len(st['registry'])} models, {len(changes)} changed")
     for c in changes:
         print("   ", c)
 
@@ -367,8 +370,10 @@ def best_bets(edges: pd.DataFrame, dec: dict) -> pd.DataFrame:
         return pd.DataFrame()
     e = edges.copy()
     game = e.type != "Player Prop"
-    ok = (game & (e.edge >= dec["min_edge_game"]) & (e.liquidity >= POLYMARKET_MIN_LIQUIDITY)) | \
-         (~game & (e.edge >= dec["min_edge_prop"]) & (e.liquidity >= 250))
+    # An edge bigger than MAX_TRUSTED_EDGE against a real market is usually a model miss.
+    ok = (e.edge <= MAX_TRUSTED_EDGE) & (
+        (game & (e.edge >= dec["min_edge_game"]) & (e.liquidity >= POLYMARKET_MIN_LIQUIDITY)) |
+        (~game & (e.edge >= dec["min_edge_prop"]) & (e.liquidity >= PROP_MIN_LIQUIDITY_BEST)))
     e = e[ok].copy()
     if e.empty:
         return e
@@ -498,8 +503,8 @@ def report(st) -> pd.DataFrame:
     for key, v in sorted(st["registry"].items()):
         add("Models (champion)", key, None, v.get("metric", "MAE"), v.get("score"),
             min(v.get("scores", {}).values()) if v.get("scores") else None,
-            f"champion {v['name']} since {v.get('since', '')}; benchmark = best of {len(CANDIDATES)} candidates "
-            f"on the {v.get('tested_on', '')} season")
+            f"champion {v['name']} since {v.get('since', '')}; benchmark = best of {len(CANDIDATES)} settings on the "
+            f"{v.get('tested_on', '')} season; a setting replaces the default only with t-stat >= {PROMOTE_T:g}")
     dec = st["decisions"]
     add("Decisions", "Min edge, game markets", None, "threshold", dec["min_edge_game"], None, "learned from results and CLV")
     add("Decisions", "Min edge, player props", None, "threshold", dec["min_edge_prop"], None, "learned from results and CLV")
@@ -544,7 +549,7 @@ def backfill(st):
             is_td = stat == "total_tds"
             rows = h if is_td else h[h[stat].notna()]
             if is_td:
-                cfg = champion(f"{group}|anytime_td")
+                cfg = None
                 base = bp.td_dispersion()
             else:
                 cfg = champion(f"{group}|{stat}")
@@ -560,8 +565,7 @@ def backfill(st):
                 if test.empty:
                     continue
                 if is_td:
-                    y = (train.total_tds.fillna(0) >= 1).astype(int)
-                    prob = bp.fit_gbm(train.assign(_y=y), "_y", cfg, classifier=True).predict_proba(test[bp.PLAYER_X])[:, 1]
+                    prob = bp.td_probability(train, test)
                     mu = -np.log(1 - np.clip(prob, 0, 0.99))
                     bc, bs = mu, np.sqrt(mu)
                 else:
