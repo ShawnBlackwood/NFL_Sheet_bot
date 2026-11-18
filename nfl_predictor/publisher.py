@@ -390,8 +390,10 @@ def overview_tab(report, manifest, week, prop_log):
         ["", ""],
         ["Picker Slips", "Slips the Picker bot builds (2-6 picks, Power or Flex) with a risk grade: Green = 45%+ chance of "
                          "profit, Yellow = 25-45%, Red = under 25%. Proposed early, placed within 4 hours of the first "
-                         "kickoff, then graded. Each slip is also played on Polymarket as single contracts."],
-        ["Picker Account", "Two simulated accounts (PrizePicks and Polymarket) starting at $100: balance, profit and loss, "
+                         "kickoff, then graded. A table: rows are colour coded by risk. The same slip is played on PrizePicks "
+                         "(Power/Flex), Underdog (Standard/Insured, only when its payouts make it profitable on average) "
+                         "and Polymarket (as single contracts)."],
+        ["Picker Account", "Three simulated accounts (PrizePicks, Underdog and Polymarket) starting at $100: balance, profit and loss, "
                            "ROI, losses, largest drop, results by risk level, and the full ledger"],
         ["Lines Inbox", "Paste your PrizePicks board here (Player / Stat / Line). The Picker scores every line and builds "
                         "slips from them; if it is empty it uses the Suggested Picks lines. The bot never overwrites it."],

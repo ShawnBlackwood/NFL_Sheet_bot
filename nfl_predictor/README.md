@@ -12,7 +12,7 @@ a day, and again on game days right after inactives are announced.
 | 2. Compiler | `bot_compiler.py` | Builds point-in-time tables: Elo ratings, recency-weighted team and player form, defense vs position, snap share, usage left behind by injured teammates, starting-QB changes, PrizePicks fantasy scoring and combo stats. Every rolling feature uses only games played before that row. |
 | 3. Predictor | `bot_predictor.py`, `markets.py` | Trains the game and player models, measures them on games they never saw, predicts the upcoming week, and compares the probabilities with Polymarket prices. |
 | 4. Learner | `bot_learner.py` | Stores every prediction, grades it after the game, corrects drifting stats, picks the best model settings each week, and adjusts bet thresholds from the real track record. |
-| 5. Picker | `bot_picker.py` | Its own workflow (`nfl_picker.yml`). Scores your Lines Inbox (or the bot's Suggested Picks), builds Power/Flex slips with a Green/Yellow/Red risk grade, plays them in simulated PrizePicks and Polymarket accounts, and settles them from final stats. |
+| 5. Picker | `bot_picker.py` | Its own workflow (`nfl_picker.yml`). Scores your Lines Inbox (or the bot's Suggested Picks), builds Power/Flex slips with a Green/Yellow/Red risk grade, plays them in simulated PrizePicks, Underdog Fantasy and Polymarket accounts, and settles them from final stats. |
 | Publisher | `publisher.py` | Writes the Google Sheet (and an Excel copy), and keeps graded logs. |
 
 ## The spreadsheet
@@ -66,6 +66,8 @@ corrections, champion models, thresholds, and a change log. Run the workflow wit
 - **Slips:** 2-6 legs, one per team, Power and Flex, positive expected value only. Green slips are built
   first, then Yellow, then Red (at most 6 per slate; a leg is used in at most 2 slips).
 - **Risk grade** by the chance a slip returns more than its stake: Green 45%+, Yellow 25-45%, Red under 25%.
+- **Underdog Fantasy** plays the same slip as Standard (all must hit) or Insured (partial payout) using Underdog's standard multipliers (`UD_STANDARD` / `UD_INSURED` in `config.py`; check them against the app, as Underdog adjusts some picks' payouts). It is only played when those payouts make the slip profitable on average.
+- **Picker Slips** is a Google Sheets table: Risk is a dropdown column and each row is shaded Green / Yellow / Red.
 - **Simulated accounts** start at `PICKER_BANKROLL` (repository variable, $50-$100, default $100).
   Stakes: Green 5%, Yellow 3%, Red 1.5% of the balance, with at most 25% open at once. Slips are placed
   within 4 hours of the first kickoff. PrizePicks: one entry at standard payouts (`PP_POWER`, `PP_FLEX`
