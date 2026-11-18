@@ -32,7 +32,7 @@ STAT_COLUMNS = {  # Prop Board label -> player_games column (for grading)
     "Receiving Yards": "receiving_yards", "Targets": "targets", "Rush+Rec Yds": "rush_rec_yards",
     "Rush+Rec TDs": "total_tds", "Fantasy Score": "fantasy_pp",
 }
-TAB_ORDER = ["Overview", "Best Bets", "Game Predictions", "Polymarket Edges", PROJ_TAB, CHECKER_TAB, PROP_LOG_TAB,
+TAB_ORDER = ["Overview", "Suggested Picks", "Picks Record", "Best Bets", "Game Predictions", "Polymarket Edges", PROJ_TAB, CHECKER_TAB, PROP_LOG_TAB,
              "Learning",
              "Team Power", "Defense vs Position", "Injuries", "Model Accuracy", MODELS_TAB, LOG_TAB]
 PROJ_STATS = ["Pass Yards", "Pass TDs", "Pass Attempts", "Pass Completions", "Interceptions", "Pass+Rush Yds",
@@ -236,6 +236,43 @@ def checker_tab(projections, n_rows=200):
     rows = [checker_row(i, *(examples[i - 2] if i - 2 < len(examples) else ())) for i in range(2, n_rows + 2)]
     return pd.DataFrame(rows, columns=CHECKER_COLS)
 
+def suggested_picks_tab():
+    path = OUTPUT / "suggested_picks.csv"
+    s = pd.read_csv(path) if path.exists() and path.stat().st_size > 5 else pd.DataFrame()
+    if s.empty:
+        return pd.DataFrame({"Note": ["No pick clears the required lean this week yet. That is a normal result."]})
+    s = s[s.result.isin(["pending", "HIT", "MISS", "PUSH", "VOID"])].sort_values("lean_pct", ascending=False)
+    return pd.DataFrame({
+        "Player": s.player, "Team": s.team, "Opp": s.opp, "Kickoff": s.kickoff.astype(str).str[:16], "Stat": s.stat,
+        "Pick": s.pick, "Line": s.line, "Lean %": s.lean_pct, "Projection": s.projection, "Line Source": s.line_source,
+        "Market Over %": s.market_over_pct, "Note": s.note.fillna(""), "First Suggested (UTC)": s.first_suggested,
+        "Result": s.result, "Actual": s.actual,
+    })
+
+
+def picks_record_tab():
+    path = OUTPUT / "picks_record.csv"
+    s = pd.read_csv(path) if path.exists() and path.stat().st_size > 5 else pd.DataFrame()
+    if s.empty:
+        return pd.DataFrame({"Note": ["No suggested picks have been made yet"]})
+    s = s.sort_values(["season", "week", "lean_pct"], ascending=[False, False, False])
+    return pd.DataFrame({
+        "Week": s.week, "Player": s.player, "Team": s.team, "Opp": s.opp, "Stat": s.stat, "Pick": s.pick,
+        "Line": s.line, "Lean %": s.lean_pct, "Actual": s.actual, "Result": s.result, "Line Source": s.line_source,
+        "Projection": s.projection, "First Suggested (UTC)": s.first_suggested,
+    })
+
+
+def picks_record_line():
+    path = OUTPUT / "picks_record.csv"
+    s = pd.read_csv(path) if path.exists() and path.stat().st_size > 5 else pd.DataFrame()
+    g = s[s.result.isin(["HIT", "MISS"])] if len(s) else s
+    if g.empty:
+        return "no graded picks yet"
+    return (f"{(g.result == 'HIT').sum()}-{(g.result == 'MISS').sum()} ({100 * (g.result == 'HIT').mean():.1f}%; "
+            f"2-pick Power break-even {POWER_BE:.1%})")
+
+
 def best_bets_tab():
     path = OUTPUT / "best_bets.csv"
     b = pd.read_csv(path) if path.exists() and path.stat().st_size > 5 else pd.DataFrame()
@@ -329,6 +366,7 @@ def overview_tab(report, manifest, week, prop_log):
         ["Data collected (UTC)", manifest.get("collected_at", "")[:16].replace("T", " ")],
         ["Seasons in data", f"{min(SEASONS)}–{max(SEASONS)}"],
         ["Predicting", f"{CURRENT_SEASON} Week {week}"],
+        ["Bot's Suggested Picks record", picks_record_line()],
         ["Your Prop Checker record", record],
         ["", ""],
         ["How to use: PrizePicks", "Type Player / Stat / Line into the yellow cells of Prop Checker (player names as in Player "
@@ -349,6 +387,10 @@ def overview_tab(report, manifest, week, prop_log):
                                "thresholds tighten if Best Bets lose money or the price moves against them, and relax when "
                                "they win with good closing prices."],
         ["", ""],
+        ["Suggested Picks", "Player-prop picks the bot makes this week: only those whose lean clears the 2-pick Power break-even plus the "
+                            "learned safety margin, against Polymarket's line or the player's recent median. Stored before kickoff."],
+        ["Picks Record", "Every suggested pick, graded HIT / MISS / PUSH / VOID from the final box score. Picks withdrawn before "
+                         "kickoff are not graded. The hit rate feeds back into the safety margin."],
         ["Best Bets", "Polymarket bets that clear the learned edge threshold, with a suggested stake (% of bankroll, fractional Kelly)"],
         ["Learning", "Scoreboard of graded predictions, learned corrections, champion models and the decision thresholds"],
         ["Game Predictions", "Pick, fair win %, Vegas no-vig %, Polymarket price, fair / Vegas / stats-only spread and total, form, weather, head-to-head, injuries"],
@@ -660,6 +702,8 @@ def build():
     projections = player_tab(eligible, dists, players_all)
     tabs = {
         "Overview": overview_tab(report, manifest, week, prop_log),
+        "Suggested Picks": suggested_picks_tab(),
+        "Picks Record": picks_record_tab(),
         "Best Bets": best_bets_tab(),
         "Learning": learning_tab(),
         "Game Predictions": game_tab(pred, games, inj, edges),

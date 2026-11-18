@@ -315,6 +315,9 @@ def grade(st):
             res.append(0.5 if v == r.s_line else float((v - r.s_line) * r.s_dir > 0))
         mb["result"] = res
         save("markets", mb)
+    import picks as picks_mod
+    pk = picks_mod.grade()
+    print(f"Learner: graded {int((pk.result.isin(['HIT', 'MISS'])).sum()) if len(pk) else 0} suggested picks")
     print(f"Learner: graded {int((pp.status == 'graded').sum()) if len(pp) else 0} props, "
           f"{int(gp.actual_margin.notna().sum()) if len(gp) else 0} games, "
           f"{int(mb.result.notna().sum()) if len(mb) else 0} market bets")
@@ -344,10 +347,17 @@ def update_decisions(st):
                 dec[key] = max(old - 0.005, 0.02)
             if dec[key] != old:
                 notes.append(f"{key} {old:.3f} -> {dec[key]:.3f} (n={len(sub)}, ROI {roi:+.1%}, CLV {100 * clv:+.1f}c)")
+    import picks as picks_mod
     log_path = OUTPUT / "prop_log.csv"
+    frames = []
     if log_path.exists():
         pl = pd.read_csv(log_path, keep_default_na=False)
-        g = pl[pl.result.isin(["HIT", "MISS"])]
+        frames.append(pl[pl.result.isin(["HIT", "MISS"])][["lean_pct", "result"]])
+    pk = picks_mod.load()
+    if len(pk):
+        frames.append(pk[pk.result.isin(["HIT", "MISS"])][["lean_pct", "result"]])
+    if frames:
+        g = pd.concat(frames, ignore_index=True)
         if len(g) >= 20:
             predicted = pd.to_numeric(g.lean_pct, errors="coerce").mean() / 100
             realized = (g.result == "HIT").mean()
@@ -355,8 +365,8 @@ def update_decisions(st):
             old = dec["pp_margin"]
             dec["pp_margin"] = float(np.clip(0.02 + w * max(0.0, predicted - realized), 0.01, 0.08))
             if abs(dec["pp_margin"] - old) > 1e-4:
-                notes.append(f"pp_margin {old:.3f} -> {dec['pp_margin']:.3f} (n={len(g)}, predicted {predicted:.1%}, "
-                             f"hit {realized:.1%})")
+                notes.append(f"pp_margin {old:.3f} -> {dec['pp_margin']:.3f} (n={len(g)} graded picks, predicted "
+                             f"{predicted:.1%}, hit {realized:.1%})")
     dec["last_update"] = now_utc().isoformat()
     dec["log"] = (dec.get("log", []) + [{"date": now_utc().date().isoformat(), "change": n} for n in notes])[-50:]
     for n in notes:
@@ -435,6 +445,11 @@ def record(st):
                    keep_first=["entry_price", "entry_prob", "first_seen", "rec_price", "rec_prob", "rec_stake"])
         save("markets", e)
     bets.to_csv(OUTPUT / "best_bets.csv", index=False)
+    import picks as picks_mod
+    sugg = picks_mod.suggest(dists, st["decisions"]["pp_margin"], MAX_TRUSTED_EDGE, stamp)
+    all_picks = picks_mod.store(sugg, kickoff_passed)
+    picks_mod.write_outputs(all_picks, int(preds.week.min()) if len(preds) else None)
+    print(f"Learner: {len(sugg)} suggested picks this run")
     report(st).to_csv(OUTPUT / "learning_report.csv", index=False)
     print(f"Learner: stored {len(g)} game / {len(d)} prop / {len(edges)} market predictions; {len(bets)} best bets")
 
@@ -505,6 +520,10 @@ def report(st) -> pd.DataFrame:
             min(v.get("scores", {}).values()) if v.get("scores") else None,
             f"champion {v['name']} since {v.get('since', '')}; benchmark = best of {len(CANDIDATES)} settings on the "
             f"{v.get('tested_on', '')} season; a setting replaces the default only with t-stat >= {PROMOTE_T:g}")
+    import picks as picks_mod
+    for item, n, hit, lean in picks_mod.record_summary(picks_mod.load()):
+        add("Suggested picks", item, n, "Hit rate", float(hit), float(lean),
+            "benchmark: the model's average lean; 2-pick Power break-even is 57.7%")
     dec = st["decisions"]
     add("Decisions", "Min edge, game markets", None, "threshold", dec["min_edge_game"], None, "learned from results and CLV")
     add("Decisions", "Min edge, player props", None, "threshold", dec["min_edge_prop"], None, "learned from results and CLV")
