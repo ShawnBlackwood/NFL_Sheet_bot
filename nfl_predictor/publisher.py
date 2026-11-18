@@ -1,7 +1,8 @@
 """Publisher — lays the compiled data and predictions out as spreadsheet tabs.
 
-Always writes data/output/NFL_Matchup_Predictor.xlsx. If NFL_SPREADSHEET_ID and
-GOOGLE_CREDS_JSON are set, the same tabs are pushed to that Google Sheet.
+Always writes data/output/NFL_Matchup_Predictor.xlsx. If NFL_SPREADSHEET_ID is set and the
+run can sign in to Google (keyless Workload Identity Federation, or a GOOGLE_CREDS_JSON key),
+the same tabs are pushed to that Google Sheet.
 
 Tabs the bot owns are rewritten on every run. Two tabs keep their history:
   Prediction Log  every game prediction, graded once the game is final
@@ -489,16 +490,35 @@ def report_to_github(text: str):
             f.write(text + "\n")
 
 
+def keyless_available() -> bool:
+    """True when GitHub Actions has signed in to Google with Workload Identity Federation
+    (google-github-actions/auth writes a short-lived credentials file; no key is stored)."""
+    return bool(os.environ.get("GOOGLE_APPLICATION_CREDENTIALS"))
+
+
+def sheets_configured() -> bool:
+    return bool(SPREADSHEET_ID and (keyless_available() or GOOGLE_CREDS_JSON))
+
+
 def gsheet():
     import gspread
-    from google.auth.exceptions import RefreshError
-    from google.oauth2.service_account import Credentials
-    creds = json.loads(GOOGLE_CREDS_JSON)
-    if "private_key" in creds:
-        creds["private_key"] = creds["private_key"].replace("\\n", "\n")
-    email = creds.get("client_email", "(no client_email in GOOGLE_CREDS_JSON)")
-    print(f"Publisher: writing to Google Sheets as service account {email}")
-    c = Credentials.from_service_account_info(creds, scopes=["https://www.googleapis.com/auth/spreadsheets"])
+    from google.auth.exceptions import GoogleAuthError
+    scopes = ["https://www.googleapis.com/auth/spreadsheets"]
+    if keyless_available():
+        from google.auth import identity_pool
+        info = json.loads(open(os.environ["GOOGLE_APPLICATION_CREDENTIALS"]).read())
+        c = identity_pool.Credentials.from_info(info, scopes=scopes)  # signs in on first use, not here
+        email = os.environ.get("GCP_SERVICE_ACCOUNT", "the service account in the workflow")
+        how = "keyless (Workload Identity Federation)"
+    else:
+        from google.oauth2.service_account import Credentials
+        creds = json.loads(GOOGLE_CREDS_JSON)
+        if "private_key" in creds:
+            creds["private_key"] = creds["private_key"].replace("\\n", "\n")
+        email = creds.get("client_email", "(no client_email in GOOGLE_CREDS_JSON)")
+        c = Credentials.from_service_account_info(creds, scopes=scopes)
+        how = "service-account key (GOOGLE_CREDS_JSON)"
+    print(f"Publisher: writing to Google Sheets as {email} via {how}")
     try:
         return gspread.authorize(c).open_by_key(SPREADSHEET_ID)
     except (gspread.exceptions.APIError, gspread.exceptions.SpreadsheetNotFound, PermissionError) as e:
@@ -506,16 +526,18 @@ def gsheet():
             "## The bot can't open the NFL Spreadsheet yet\n\n"
             f"Share the sheet with this service account as **Editor**:\n\n`{email}`\n\n"
             "Open the sheet, click Share, paste the address, choose Editor, untick Notify people, and Send. "
-            "Then re-run this workflow. Also check that the NFL_SPREADSHEET_ID secret is the ID from the sheet's URL.\n\n"
+            "Also check that the Google Sheets API is enabled in the Google Cloud project and that the "
+            "NFL_SPREADSHEET_ID secret is the ID from the sheet's URL. Then re-run this workflow.\n\n"
             f"Google's response: {e}")
         raise SystemExit(1)
-    except RefreshError as e:
-        report_to_github(
-            "## Google rejected the bot's login\n\n"
-            f"The service-account key in the GOOGLE_CREDS_JSON secret (for `{email}`) was refused. The key may have "
-            "been deleted or disabled, or the secret may not contain the full JSON key file. Create a new key in "
-            "Google Cloud (IAM & Admin, Service Accounts, Keys, Add key, JSON) and paste the whole file into the "
-            f"GOOGLE_CREDS_JSON secret.\n\nGoogle's response: {e}")
+    except GoogleAuthError as e:
+        fix = ("Check the Workload Identity setup: the GCP_WORKLOAD_IDENTITY_PROVIDER variable must be the provider "
+               "name printed by the setup commands, the provider must allow this repository, and the service account "
+               "must grant roles/iam.workloadIdentityUser to it. The IAM Service Account Credentials API must be enabled."
+               if keyless_available() else
+               "The key in the GOOGLE_CREDS_JSON secret was refused (deleted, disabled or incomplete). If your project "
+               "blocks key creation, use keyless sign-in instead (see nfl_predictor/README.md).")
+        report_to_github(f"## Google rejected the bot's login\n\nAccount: `{email}`.\n\n{fix}\n\nGoogle's response: {e}")
         raise SystemExit(1)
 
 
@@ -587,7 +609,7 @@ def build():
     manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
     week = report.get("week")
 
-    sh = gsheet() if SPREADSHEET_ID and GOOGLE_CREDS_JSON else None
+    sh = gsheet() if sheets_configured() else None
     if sh:
         old_log, old_props, entries = read_tab(sh, LOG_TAB), read_tab(sh, PROP_LOG_TAB), read_tab(sh, CHECKER_TAB)
     else:
@@ -630,7 +652,9 @@ def run():
         write_gsheet(sh, tabs, checker)
         print(f"Publisher: updated Google Sheet {SPREADSHEET_ID}")
     else:
-        missing = [n for n, v in [("NFL_SPREADSHEET_ID", SPREADSHEET_ID), ("GOOGLE_CREDS_JSON", GOOGLE_CREDS_JSON)] if not v]
+        missing = [n for n, v in [("NFL_SPREADSHEET_ID", SPREADSHEET_ID),
+                                  ("Google sign-in (GCP_WORKLOAD_IDENTITY_PROVIDER variable, or GOOGLE_CREDS_JSON)",
+                                   keyless_available() or GOOGLE_CREDS_JSON)] if not v]
         msg = f"Google Sheets skipped: missing {', '.join(missing)}. The Excel file was still written."
         if os.environ.get("GITHUB_ACTIONS"):
             report_to_github("## " + msg + "\n\nAdd the missing repository secret under Settings, "

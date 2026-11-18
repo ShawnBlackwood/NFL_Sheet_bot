@@ -21,6 +21,7 @@ concurrency:
 
 permissions:
   contents: write   # to save the learning memory to the nfl-model-memory branch
+  id-token: write   # keyless Google sign-in (Workload Identity Federation); no key is stored anywhere
 
 jobs:
   update-predictions:
@@ -86,9 +87,20 @@ jobs:
       - name: Bot 4 - Store predictions, pick Best Bets, write learning report
         run: python bot_learner.py record
 
+      # Keyless sign-in: GitHub proves this run comes from this repository and Google lets
+      # it act as the service account for about an hour. Set the repository variable
+      # GCP_WORKLOAD_IDENTITY_PROVIDER to enable it (see nfl_predictor/README.md).
+      - name: Sign in to Google (keyless)
+        if: vars.GCP_WORKLOAD_IDENTITY_PROVIDER != ''
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT || 'nfl-sheets-bot@nfl-predictor-515117.iam.gserviceaccount.com' }}
+
       - name: Publish to spreadsheet
         env:
-          GOOGLE_CREDS_JSON: ${{ secrets.GOOGLE_CREDS_JSON }}
+          GOOGLE_CREDS_JSON: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER == '' && secrets.GOOGLE_CREDS_JSON || '' }}
+          GCP_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT || 'nfl-sheets-bot@nfl-predictor-515117.iam.gserviceaccount.com' }}
           NFL_SPREADSHEET_ID: ${{ secrets.NFL_SPREADSHEET_ID }}
         run: python publisher.py
 

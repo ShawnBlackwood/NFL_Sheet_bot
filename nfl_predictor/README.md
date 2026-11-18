@@ -82,12 +82,41 @@ Polymarket fees. Bet only what you can afford to lose, and follow your state's l
 
 ## Setup
 
-1. Share the Google Sheet as **Editor** with the `client_email` in the service-account JSON
-   that the scholarship bot already uses.
-2. In GitHub → *Settings → Secrets and variables → Actions*, add **`NFL_SPREADSHEET_ID`** (the
-   ID in the sheet's URL). `GOOGLE_CREDS_JSON` already exists and is reused.
-3. Merge this branch into the default branch; GitHub only runs schedules from there.
-   *Actions → NFL Matchup Predictor → Run workflow* starts a run immediately.
+The bot writes to Google Sheets as the service account
+`nfl-sheets-bot@nfl-predictor-515117.iam.gserviceaccount.com`. It signs in **without a key**,
+using Workload Identity Federation: GitHub proves the run comes from this repository, and Google
+lets it act as the service account for about an hour. Google blocks key creation by default on
+new projects, and with this method there is no key to leak.
+
+1. **Share the Google Sheet** with the service account as Editor (already done).
+2. **One-time Google Cloud setup.** Open [Cloud Shell](https://shell.cloud.google.com) while signed
+   in as the project owner and run:
+   ```bash
+   PROJECT=nfl-predictor-515117
+   REPO=ShawnBlackwood/Autonomous-Scholarship-Finder
+   SA=nfl-sheets-bot@$PROJECT.iam.gserviceaccount.com
+   gcloud config set project $PROJECT
+   gcloud services enable sheets.googleapis.com iamcredentials.googleapis.com sts.googleapis.com
+   gcloud iam workload-identity-pools create github --location=global --display-name="GitHub Actions"
+   gcloud iam workload-identity-pools providers create-oidc nfl-repo --location=global \
+     --workload-identity-pool=github --display-name="NFL predictor repo" \
+     --issuer-uri="https://token.actions.githubusercontent.com" \
+     --attribute-mapping="google.subject=assertion.sub,attribute.repository=assertion.repository" \
+     --attribute-condition="assertion.repository=='$REPO'"
+   NUM=$(gcloud projects describe $PROJECT --format='value(projectNumber)')
+   gcloud iam service-accounts add-iam-policy-binding $SA --role=roles/iam.workloadIdentityUser \
+     --member="principalSet://iam.googleapis.com/projects/$NUM/locations/global/workloadIdentityPools/github/attribute.repository/$REPO"
+   echo "projects/$NUM/locations/global/workloadIdentityPools/github/providers/nfl-repo"
+   ```
+   Only workflow runs from this repository can sign in as the service account.
+3. **In GitHub**, go to *Settings → Secrets and variables → Actions*:
+   - on the **Variables** tab, add `GCP_WORKLOAD_IDENTITY_PROVIDER` = the line the last command printed
+   - on the **Secrets** tab, add `NFL_SPREADSHEET_ID` = the ID in the sheet's URL
+4. Merge into the default branch; GitHub only runs schedules from there. *Actions → NFL Matchup
+   Predictor → Run workflow* starts a run immediately. If the sheet can't be updated, the run's
+   **Summary** page says why and what to fix.
+
+A `GOOGLE_CREDS_JSON` key secret still works as a fallback when the variable above is not set.
 
 ### Run locally
 ```bash
@@ -95,5 +124,6 @@ cd nfl_predictor
 pip install -r requirements.txt
 python run_all.py            # writes data/output/NFL_Matchup_Predictor.xlsx
 ```
-Set `NFL_SPREADSHEET_ID` and `GOOGLE_CREDS_JSON` to push to Google Sheets as well.
+To push to Google Sheets from your own computer, set `NFL_SPREADSHEET_ID` and sign in with
+`gcloud auth application-default login --impersonate-service-account=<service account>`, or set `GOOGLE_CREDS_JSON`.
 `NFL_CURRENT_SEASON`, `NFL_HISTORY_YEARS` and `POLYMARKET_MIN_LIQUIDITY` are optional overrides.
