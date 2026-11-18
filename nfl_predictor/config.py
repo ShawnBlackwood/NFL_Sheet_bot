@@ -31,7 +31,17 @@ SOURCES = {
     "player_week": (f"{NFLVERSE}/stats_player/stats_player_week_{{season}}.csv", True),
     "team_week": (f"{NFLVERSE}/stats_team/stats_team_week_{{season}}.csv", True),
     "injuries": (f"{NFLVERSE}/injuries/injuries_{{season}}.csv", True),
+    "snap_counts": (f"{NFLVERSE}/snap_counts/snap_counts_{{season}}.csv", True),
+    "players": (f"{NFLVERSE}/players/players.csv", False),
 }
+POLYMARKET_EVENTS = "https://gamma-api.polymarket.com/events"
+# Only compare against Polymarket markets with at least this much liquidity (USD);
+# thin markets show placeholder 50/50 prices that are not real.
+POLYMARKET_MIN_LIQUIDITY = float(os.environ.get("POLYMARKET_MIN_LIQUIDITY", 2000))
+
+# PrizePicks per-leg break-even win rates (from their standard payout tables).
+PRIZEPICKS_BREAKEVEN = {"2-pick Power (3x)": 0.577, "3-pick Power (5x)": 0.585,
+                        "5-pick Flex": 0.542, "6-pick Flex": 0.542}
 
 SKILL_POSITIONS = ["QB", "RB", "WR", "TE"]
 

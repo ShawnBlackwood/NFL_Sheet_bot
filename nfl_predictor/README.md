@@ -1,50 +1,62 @@
 # NFL Matchup Predictor
 
-A self-updating spreadsheet that uses the last 3 NFL seasons plus the current one
-to preview every upcoming matchup and predict both **team** and **player** performance.
+A self-updating spreadsheet for NFL matchup research, player-prop lines (PrizePicks) and
+prediction markets (Polymarket). It uses the last 3 completed seasons plus the current one.
 
-Three bots run in sequence on a daily GitHub Actions schedule
-(`.github/workflows/nfl_predictor.yml`):
+Three bots run in sequence on GitHub Actions (`.github/workflows/nfl_predictor.yml`): twice
+a day, and again on game days right after inactives are announced.
 
 | Bot | File | Job |
 |---|---|---|
-| 1. Collector | `bot_collector.py` | Downloads schedules (with Vegas spreads/totals, weather, roof, rest days), weekly player stats, weekly team stats and official injury reports from [nflverse](https://github.com/nflverse/nflverse-data). |
-| 2. Compiler | `bot_compiler.py` | Cleans and joins the datasets into team-game, player-game and defense-vs-position tables. Computes Elo ratings and recency-weighted rolling form, using only games *before* each row. |
-| 3. Predictor | `bot_predictor.py` | Trains the game and player models, checks them on this season's games they never saw, then predicts the upcoming week. |
-| Publisher | `publisher.py` | Writes the tabs to an Excel file and (optionally) your Google Sheet, and keeps a graded log of every prediction. |
+| 1. Collector | `bot_collector.py` | Downloads from [nflverse](https://github.com/nflverse/nflverse-data): schedules with Vegas spreads, totals and moneylines, weather, roof and rest; weekly player and team stats; snap counts; injury reports; and player IDs. Also pulls live NFL market prices from Polymarket's public API. Downloads run in parallel. Completed seasons are cached and refreshed weekly; the current season is refreshed every run. |
+| 2. Compiler | `bot_compiler.py` | Builds point-in-time tables: Elo ratings, recency-weighted team and player form, defense vs position, snap share, usage left behind by injured teammates, starting-QB changes, PrizePicks fantasy scoring and combo stats. Every rolling feature uses only games played before that row. |
+| 3. Predictor | `bot_predictor.py`, `markets.py` | Trains the game and player models, measures them on games they never saw, predicts the upcoming week, and compares the probabilities with Polymarket prices. |
+| Publisher | `publisher.py` | Writes the Google Sheet (and an Excel copy), and keeps graded logs. |
 
-## What the spreadsheet contains
+## The spreadsheet
 
-- **Game Predictions**: pick, win %, predicted score, model vs Vegas spread and total with the "edge," Elo, offensive/defensive EPA per play, rest, division game, roof, temperature, wind, 3-year head-to-head, and key players listed Out or Doubtful.
-- **Player Projections**: for QB/RB/WR/TE, the projected PPR points with a floor–ceiling range (10th–90th percentile), anytime-TD %, passing, rushing and receiving lines, target and carry share, what the opponent allows to that position, team implied points, and the player's past average against this opponent.
-- **Team Power**: Elo power ranking, record, points scored and allowed, and EPA efficiency ranks.
-- **Defense vs Position**: recent PPR points allowed to each position, ranked (1 = toughest).
-- **Injuries**: the latest official report for each team.
-- **Model Accuracy**: error on held-out games compared with Vegas and a naive recent-form baseline.
-- **Prediction Log**: every pick, graded automatically once the game is final.
+| Tab | What it shows |
+|---|---|
+| Overview | How to use it, break-even rates, data freshness, your Prop Checker record |
+| Game Predictions | Pick, fair win %, Vegas no-vig %, Polymarket price, fair / Vegas / stats-only spread and total, form, weather, head-to-head, injuries |
+| Polymarket Edges | Markets where the fair probability beats the price to buy (edge before fees) |
+| Player Projections | Projected average for every PrizePicks stat, fantasy floor and ceiling, anytime-TD %, snap %, usage, vacated teammate usage, matchup |
+| Prop Checker | **Your workspace.** Enter Player, Stat and Line; formulas return Over %, Under %, the fair line, and whether the pick beats PrizePicks break-even. The bot never overwrites it. |
+| Prop Log | Every line you entered, graded automatically after the game |
+| Team Power, Defense vs Position, Injuries | Matchup context |
+| Model Accuracy | Held-out accuracy and calibration vs Vegas and a coin flip |
+| Stat Models | Outcome-distribution settings per stat (used by Prop Checker) and the break-even inputs |
+| Prediction Log | Every game prediction, graded automatically |
 
-### Factors the models use
-Game model: Elo, recent points for/against, offensive and defensive EPA/play, yards, yards per
-pass and per rush (for and against), turnovers, takeaways, sacks made and allowed, pass rate,
-recent win rate, season win %, rest days, home/neutral site, division game, dome/outdoors,
-temperature, wind, and the Vegas spread and total. The tool tries a ridge regression and a
-gradient-boosted model and keeps whichever scores better on held-out games.
+## How the probabilities are built
 
-Player model: the player's recent stats and efficiency (EPA), usage (target, carry and air-yard
-share), last-3-game average, experience, home/away, team implied points and spread (game
-script), team pace and pass rate, the opponent's defensive EPA, pass and rush yards allowed,
-and sacks, how that defense has done against the player's position, and weather and roof.
+**Games.** A stats-only model (ridge regression or gradient boosting, chosen by
+leave-one-season-out cross-validation) is blended with the Vegas line. The weight is learned
+from about 1,000 games and capped so the blend never goes past the line. Win, spread, total
+and team-total probabilities come from the real historical spread of outcomes around the
+estimate, which keeps NFL key numbers (3, 7). Result: the blend matches Vegas (win-probability
+Brier 0.2095 vs 0.2100). On its own, the stats model is worse than the line, so it only gets
+about 7% weight on margins and none on totals.
+
+**Props.** A gradient-boosted projection for each stat and position group, plus a fitted
+outcome distribution: a normal curve for QB passing, a skewed (square-root normal) curve for
+yardage and receptions, and Poisson for touchdowns. Each distribution is chosen and fitted on
+2025 games, then scored on 2026 games, so the accuracy numbers are out of sample. Against lines
+set at each player's recent average, picks rated 58% or higher hit 58–69% depending on the stat.
+
+**Caveats.** Real PrizePicks lines are sharper than those back-test lines, so expect lower hit
+rates; the Prop Log measures the real number. Polymarket player-prop markets are thin (often
+under $300 of liquidity), so treat those edges as leads to check, not trades. Edges are before
+Polymarket fees. Bet only what you can afford to lose, and follow your state's laws.
 
 ## Setup
 
-1. **Create a blank Google Sheet** and copy its ID from the URL
-   (`docs.google.com/spreadsheets/d/<THIS_PART>/edit`).
-2. **Share the sheet** (Editor) with the `client_email` in the service-account JSON you
-   already use for the scholarship bot.
-3. In GitHub → *Settings → Secrets and variables → Actions*, add a secret
-   **`NFL_SPREADSHEET_ID`**. `GOOGLE_CREDS_JSON` is already there and is reused.
-4. *Actions → NFL Matchup Predictor → Run workflow* to run it immediately. After that it runs
-   every morning. Each run also attaches the `.xlsx` file as a downloadable artifact.
+1. Share the Google Sheet as **Editor** with the `client_email` in the service-account JSON
+   that the scholarship bot already uses.
+2. In GitHub → *Settings → Secrets and variables → Actions*, add **`NFL_SPREADSHEET_ID`** (the
+   ID in the sheet's URL). `GOOGLE_CREDS_JSON` already exists and is reused.
+3. Merge this branch into the default branch; GitHub only runs schedules from there.
+   *Actions → NFL Matchup Predictor → Run workflow* starts a run immediately.
 
 ### Run locally
 ```bash
@@ -53,12 +65,4 @@ pip install -r requirements.txt
 python run_all.py            # writes data/output/NFL_Matchup_Predictor.xlsx
 ```
 Set `NFL_SPREADSHEET_ID` and `GOOGLE_CREDS_JSON` to push to Google Sheets as well.
-`NFL_CURRENT_SEASON` and `NFL_HISTORY_YEARS` override the season window.
-
-## Accuracy
-NFL games are close to a coin flip, and the betting market is hard to beat. On 2026's
-held-out games (Weeks 1–10), the game model was about as accurate as the Vegas line:
-66% of winners vs 68% for the Vegas favorite, and an average margin error of 9.8 points vs 9.6.
-Player projections roughly match a recent-form average. The anytime-TD model clearly beats
-the base rate. The **Prediction Log** keeps a running record, so you can see how the model is
-doing over time. Treat a big "edge" as a reason to look closer, not as a lock.
+`NFL_CURRENT_SEASON`, `NFL_HISTORY_YEARS` and `POLYMARKET_MIN_LIQUIDITY` are optional overrides.

@@ -123,41 +123,110 @@ def build_team_games(games: pd.DataFrame) -> pd.DataFrame:
 # ----------------------------------------------------------- player game rows
 PLAYER_STATS = ["completions", "attempts", "passing_yards", "passing_tds", "passing_interceptions",
                 "carries", "rushing_yards", "receptions", "targets", "receiving_yards", "total_tds",
-                "fantasy_points_ppr", "target_share", "carry_share", "air_yards_share", "passing_epa",
-                "rushing_epa", "receiving_epa"]
+                "fantasy_points_ppr", "fantasy_pp", "rush_rec_yards", "pass_rush_yards", "target_share",
+                "carry_share", "air_yards_share", "offense_pct", "passing_epa", "rushing_epa", "receiving_epa"]
+DVP_STATS = ["fantasy_points_ppr", "passing_yards", "rushing_yards", "receiving_yards", "receptions"]
 
 
-def build_player_games(games: pd.DataFrame, team_games: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+def add_snap_share(p: pd.DataFrame) -> pd.DataFrame:
+    snaps = read_seasons("snap_counts")
+    ids_path = RAW / "players.csv"
+    if snaps.empty or not ids_path.exists():
+        p["offense_pct"] = np.nan
+        return p
+    ids = pd.read_csv(ids_path, usecols=["gsis_id", "pfr_id"], low_memory=False).dropna().drop_duplicates("pfr_id")
+    snaps = snaps.merge(ids, left_on="pfr_player_id", right_on="pfr_id")[["game_id", "gsis_id", "offense_pct"]]
+    snaps = snaps.drop_duplicates(["game_id", "gsis_id"])
+    return p.merge(snaps.rename(columns={"gsis_id": "player_id"}), on=["game_id", "player_id"], how="left")
+
+
+def ruled_out(injuries: pd.DataFrame, week: int) -> set:
+    """Players expected to miss the upcoming week.
+
+    Uses this week's official report once it is out. Until then, players who were
+    Out last week are assumed still out (multi-week injuries)."""
+    cur = injuries[injuries.season == CURRENT_SEASON]
+    now = cur[cur.week == week]
+    out = set(now[now.report_status == "Out"].gsis_id)
+    reported_teams = set(now.team)
+    prev = cur[(cur.week == week - 1) & (cur.report_status == "Out") & (~cur.team.isin(reported_teams))]
+    return out | set(prev.gsis_id)
+
+
+def team_absences(p: pd.DataFrame, team_games: pd.DataFrame, out_ids: set) -> pd.DataFrame:
+    """Usage left behind by teammates who are missing from a game.
+
+    For each team-game: the recent target/carry/air-yard share of players who played in
+    one of the team's previous two games but are absent from this one, and whether the
+    previous starting QB is absent. For the upcoming game, "absent" = ruled out."""
+    tg = team_games[["game_id", "team", "kickoff", "played"]].sort_values(["team", "kickoff"]).copy()
+    tg["tgn"] = tg.groupby("team").cumcount()
+    rows = p[p.played == True].merge(tg[["game_id", "team", "tgn"]], on=["game_id", "team"])  # noqa: E712
+    rows = rows.sort_values(["player_id", "tgn"])
+    for c in ["target_share", "carry_share", "air_yards_share"]:
+        rows[f"r_{c}"] = rows.groupby("player_id")[c].transform(lambda s: s.fillna(0).rolling(3, min_periods=1).mean())
+    rows["is_qb1"] = rows.attempts.fillna(0) == rows.groupby(["game_id", "team"]).attempts.transform("max")
+    rows["is_qb1"] &= rows.attempts.fillna(0) >= 10
+
+    # Each player's most recent appearance within the team's previous two games.
+    keep = ["player_id", "team", "tgn", "r_target_share", "r_carry_share", "r_air_yards_share", "is_qb1"]
+    cand = pd.concat([rows[keep].assign(orig=rows.tgn, tgn=rows.tgn + k) for k in (1, 2)])
+    cand = cand.sort_values("orig", ascending=False).drop_duplicates(["player_id", "team", "tgn"])
+    cand = cand.merge(tg[["team", "tgn", "game_id", "played"]], on=["team", "tgn"])
+    present = set(zip(rows.game_id, rows.player_id))
+    is_present = pd.Series([(g, pid) in present for g, pid in zip(cand.game_id, cand.player_id)], index=cand.index)
+    gone = cand[(cand.played & ~is_present) | (~cand.played & cand.player_id.isin(out_ids))]
+
+    out = (gone.groupby(["game_id", "team"])
+           .agg(vacated_target_share=("r_target_share", "sum"), vacated_carry_share=("r_carry_share", "sum"),
+                vacated_air_share=("r_air_yards_share", "sum")).reset_index())
+    qb = gone[gone.is_qb1 & (gone.orig == gone.tgn - 1)][["game_id", "team"]].drop_duplicates().assign(qb_changed=1)
+    out = tg[["game_id", "team"]].merge(out, on=["game_id", "team"], how="left").merge(qb, on=["game_id", "team"], how="left")
+    out = out.fillna(0)
+    for c in ["vacated_target_share", "vacated_carry_share", "vacated_air_share"]:
+        out[c] = out[c].clip(0, 1)
+    return out
+
+
+def build_player_games(games: pd.DataFrame, team_games: pd.DataFrame, injuries: pd.DataFrame):
     p = read_seasons("player_week")
     p = p[p.season_type.isin(["REG", "POST"])].copy()
     p["position"] = p.position.replace({"FB": "RB"})
     p = p[p.position.isin(SKILL_POSITIONS)]
-    p["total_tds"] = p.rushing_tds.fillna(0) + p.receiving_tds.fillna(0)
+    z = lambda c: p[c].fillna(0)  # noqa: E731
+    p["total_tds"] = z("rushing_tds") + z("receiving_tds")
+    p["rush_rec_yards"] = z("rushing_yards") + z("receiving_yards")
+    p["pass_rush_yards"] = z("passing_yards") + z("rushing_yards")
+    # PrizePicks fantasy scoring.
+    p["fantasy_pp"] = (0.04 * z("passing_yards") + 4 * z("passing_tds") - z("passing_interceptions")
+                       + 0.1 * p.rush_rec_yards + 6 * p.total_tds + z("receptions")
+                       + 2 * (z("passing_2pt_conversions") + z("rushing_2pt_conversions") + z("receiving_2pt_conversions"))
+                       - z("fumbles_lost_total"))
     team_carries = p.groupby(["game_id", "team"]).carries.transform("sum")
     p["carry_share"] = p.carries / team_carries.replace(0, np.nan)
     p["played"] = True
+    p = add_snap_share(p)
 
     # Defense vs position: production allowed by each defense to each position, per game.
-    allowed = (p.groupby(["game_id", "opponent_team", "position"])
-               [["fantasy_points_ppr", "passing_yards", "rushing_yards", "receiving_yards", "receptions"]]
+    allowed = (p.groupby(["game_id", "opponent_team", "position"])[DVP_STATS]
                .sum().reset_index().rename(columns={"opponent_team": "defense"}))
     skel = team_games[["game_id", "team", "kickoff", "played"]].rename(columns={"team": "defense"})
     skel = skel.merge(pd.DataFrame({"position": SKILL_POSITIONS}), how="cross")
     dvp = skel.merge(allowed, on=["game_id", "defense", "position"], how="left")
-    dvp.loc[dvp.played, ["fantasy_points_ppr", "passing_yards", "rushing_yards", "receiving_yards", "receptions"]] = (
-        dvp.loc[dvp.played, ["fantasy_points_ppr", "passing_yards", "rushing_yards", "receiving_yards", "receptions"]].fillna(0))
+    dvp.loc[dvp.played, DVP_STATS] = dvp.loc[dvp.played, DVP_STATS].fillna(0)
     dvp = dvp.sort_values(["defense", "position", "kickoff"]).reset_index(drop=True)
     dvp["key"] = dvp.defense + "_" + dvp.position
-    stat_cols = ["fantasy_points_ppr", "passing_yards", "rushing_yards", "receiving_yards", "receptions"]
-    dvp = pd.concat([dvp, ewm_prior(dvp, "key", stat_cols, "dvp_")], axis=1)
+    dvp = pd.concat([dvp, ewm_prior(dvp, "key", DVP_STATS, "dvp_")], axis=1)
     league = dvp.groupby(["game_id", "position"]).dvp_fantasy_points_ppr.transform("mean")
     dvp["dvp_fp_vs_avg"] = dvp.dvp_fantasy_points_ppr - league
     dvp = dvp.drop(columns="key")
 
     # Add a row for each active player's next scheduled game, so rolling features roll forward to it.
+    out_ids: set = set()
     upcoming = team_games[(~team_games.played) & (team_games.season == CURRENT_SEASON)]
     if not upcoming.empty:
-        next_week = upcoming.week.min()
+        next_week = int(upcoming.week.min())
+        out_ids = ruled_out(injuries, next_week) if not injuries.empty else set()
         nxt = upcoming[upcoming.week == next_week][["game_id", "team", "opp", "season", "week"]]
         cur = p[p.season == CURRENT_SEASON]
         recent_weeks = sorted(cur.week.unique())[-3:]
@@ -166,19 +235,21 @@ def build_player_games(games: pd.DataFrame, team_games: pd.DataFrame) -> tuple[p
         future = last.merge(nxt, on="team").rename(columns={"opp": "opponent_team"})
         future["played"] = False
         future["season_type"] = "REG"
+        future["ruled_out"] = future.player_id.isin(out_ids)
         p = pd.concat([p, future], ignore_index=True)
 
     p = p.merge(games[["game_id", "kickoff"]], on="game_id", how="left")
     p = p.sort_values(["player_id", "kickoff"]).reset_index(drop=True)
     p = pd.concat([p, ewm_prior(p, "player_id", PLAYER_STATS, "form_")], axis=1)
-    p["last3_fp"] = p.groupby("player_id").fantasy_points_ppr.transform(lambda s: s.shift(1).rolling(3, min_periods=1).mean())
+    p["last3_fp"] = p.groupby("player_id").fantasy_pp.transform(lambda s: s.shift(1).rolling(3, min_periods=1).mean())
     p["career_games"] = p.groupby("player_id").cumcount()
     p["season_games"] = p.groupby(["player_id", "season"]).cumcount()
 
-    # Game context from the player's team, and opponent quality.
+    # Game context from the player's team, teammates' absences, and opponent quality.
     ctx = team_games[["game_id", "team", "is_home", "vegas_spread", "vegas_implied", "indoors", "temp", "wind",
                       "form_points_for", "form_off_epa_play", "form_pass_rate"]]
     p = p.merge(ctx, on=["game_id", "team"], how="left")
+    p = p.merge(team_absences(p, team_games, out_ids), on=["game_id", "team"], how="left")
     opp = team_games[["game_id", "team", "form_def_epa_play", "form_points_against", "form_def_pass_ypa",
                       "form_def_rush_ypc", "form_sacks_made"]].rename(columns={"team": "opponent_team"})
     opp.columns = ["game_id", "opponent_team"] + [f"opp_{c}" for c in opp.columns[2:]]
@@ -201,8 +272,8 @@ def build_injuries() -> pd.DataFrame:
 def run():
     games = build_games()
     team_games = build_team_games(games)
-    players, dvp = build_player_games(games, team_games)
     injuries = build_injuries()
+    players, dvp = build_player_games(games, team_games, injuries)
 
     games.to_csv(PROCESSED / "games.csv", index=False)
     team_games.to_csv(PROCESSED / "team_games.csv", index=False)

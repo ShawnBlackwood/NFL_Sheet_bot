@@ -2,13 +2,22 @@ name: NFL Matchup Predictor
 
 on:
   schedule:
-    # Every morning (UTC). nflverse refreshes stats overnight and injury reports during the week.
-    - cron: '23 11 * * *'
+    # Twice daily: overnight stats refresh, and the afternoon practice / injury reports.
+    - cron: '23 11,22 * * *'
+    # Game days, shortly after inactives are announced (about 90 min before kickoff).
+    - cron: '50 16 * * 0'    # Sunday early games (1:00 pm ET)
+    - cron: '05 20 * * 0'    # Sunday late games (4:05 / 4:25 pm ET)
+    - cron: '55 23 * * 0,1,4' # Sunday, Monday and Thursday night games
   workflow_dispatch:
+
+concurrency:
+  group: nfl-predictor
+  cancel-in-progress: false
 
 jobs:
   update-predictions:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: nfl_predictor
@@ -27,7 +36,16 @@ jobs:
       - name: Install Python Dependencies
         run: pip install -r requirements.txt
 
-      - name: Bot 1 - Collect raw data
+      # Completed seasons rarely change; keep them between runs so only the
+      # current season, schedule and market prices are downloaded each time.
+      - name: Restore cached raw data
+        uses: actions/cache@v4
+        with:
+          path: nfl_predictor/data/raw
+          key: nfl-raw-${{ github.run_id }}
+          restore-keys: nfl-raw-
+
+      - name: Bot 1 - Collect raw data and market prices
         run: python bot_collector.py
 
       - name: Bot 2 - Compile and organize datasets
