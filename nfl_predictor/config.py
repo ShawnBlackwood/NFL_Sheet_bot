@@ -8,7 +8,8 @@ DATA = ROOT / "data"
 RAW = DATA / "raw"
 PROCESSED = DATA / "processed"
 OUTPUT = DATA / "output"
-for _d in (RAW, PROCESSED, OUTPUT):
+MEMORY = Path(os.environ.get("NFL_MEMORY_DIR", DATA / "memory"))  # persistent learning state
+for _d in (RAW, PROCESSED, OUTPUT, MEMORY):
     _d.mkdir(parents=True, exist_ok=True)
 
 
@@ -48,3 +49,12 @@ SKILL_POSITIONS = ["QB", "RB", "WR", "TE"]
 # Google Sheets output (optional — an .xlsx file is always written too).
 SPREADSHEET_ID = os.environ.get("NFL_SPREADSHEET_ID", "")
 GOOGLE_CREDS_JSON = os.environ.get("GOOGLE_CREDS_JSON", "")
+
+# Prop stat label (PrizePicks / sheet wording) -> column in the compiled player data.
+STAT_COLUMNS = {
+    "Pass Yards": "passing_yards", "Pass TDs": "passing_tds", "Pass Attempts": "attempts",
+    "Pass Completions": "completions", "Interceptions": "passing_interceptions", "Pass+Rush Yds": "pass_rush_yards",
+    "Rush Yards": "rushing_yards", "Rush Attempts": "carries", "Receptions": "receptions",
+    "Receiving Yards": "receiving_yards", "Targets": "targets", "Rush+Rec Yds": "rush_rec_yards",
+    "Rush+Rec TDs": "total_tds", "Fantasy Score": "fantasy_pp",
+}

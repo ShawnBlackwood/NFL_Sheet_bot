@@ -129,8 +129,11 @@ class Residuals:
         return ((above + 0.5 * ties) / len(self.r)).reshape(mu.shape)
 
 
-def fit_team(g: pd.DataFrame):
+def fit_team(g: pd.DataFrame, cutoff=None, save=True):
+    """Fit the game models on every finished game (before `cutoff`, for walk-forward replays)."""
     hist = g[g.played & g.h_form_points_for.notna() & g.a_form_points_for.notna()].copy()
+    if cutoff is not None:
+        hist = hist[hist.kickoff < cutoff]
     report, models, weights = {}, {}, {}
     for target, line in [("result", "spread_line"), ("total", "total_line")]:
         scores = {name: loso(hist, target, make) for name, make in candidates().items()}
@@ -157,7 +160,8 @@ def fit_team(g: pd.DataFrame):
     as_ = (hist.oof_total - hist.oof_result) / 2
     resid = {"margin": (hist.result - hist.oof_result).tolist(), "total": (hist.total - hist.oof_total).tolist(),
              "team": np.r_[hist.home_score - hs, hist.away_score - as_].tolist()}
-    (OUTPUT / "residuals.json").write_text(json.dumps(resid))
+    if save:
+        (OUTPUT / "residuals.json").write_text(json.dumps(resid))
     p_home = Residuals(resid["margin"]).prob_over(hist.oof_result.values, 0)
     won = (hist.result > 0).astype(float).values
     ok = (hist.vegas_home_prob.notna() & (hist.result != 0)).values
@@ -168,7 +172,7 @@ def fit_team(g: pd.DataFrame):
         "vegas_winner_accuracy": float(np.mean((hist.vegas_home_prob.values[ok] > 0.5) == (won[ok] == 1))),
         "games": int(ok.sum()),
     }
-    return models, weights, report
+    return models, weights, report, resid
 
 
 def load_residuals():
@@ -176,9 +180,13 @@ def load_residuals():
     return {k: Residuals(v) for k, v in r.items()}
 
 
-def predict_games(g, models, weights, report):
-    up = g[(~g.played) & (g.season == CURRENT_SEASON)].copy()
-    up = up[up.week == up.week.min()]
+def predict_games(g, models, weights, report, resid=None, rows=None):
+    """Predict `rows` (default: the next unplayed week of the current season)."""
+    if rows is None:
+        up = g[(~g.played) & (g.season == CURRENT_SEASON)].copy()
+        up = up[up.week == up.week.min()]
+    else:
+        up = rows.copy()
     for target, line in [("result", "spread_line"), ("total", "total_line")]:
         raw = models[target].predict(up[TEAM_X])
         up[f"model_{target}"] = raw
@@ -186,7 +194,8 @@ def predict_games(g, models, weights, report):
     up = up.rename(columns={"pred_result": "pred_margin"})
     up["pred_home_score"] = (up.pred_total + up.pred_margin) / 2
     up["pred_away_score"] = (up.pred_total - up.pred_margin) / 2
-    up["home_win_prob"] = load_residuals()["margin"].prob_over(up.pred_margin.values, 0)
+    margin_dist = Residuals(resid["margin"]) if resid is not None else load_residuals()["margin"]
+    up["home_win_prob"] = margin_dist.prob_over(up.pred_margin.values, 0)
     return up
 
 
@@ -282,8 +291,12 @@ def score_probs(p, hit):
 
 
 def choose_dispersion(stat, cal, ev):
-    """Fit each candidate distribution on one season's out-of-sample predictions (cal),
-    pick the best by log loss on a later season (ev), and report the later season's score."""
+    """Pick the outcome distribution for a stat.
+
+    Each candidate is fitted on the previous season's out-of-sample predictions (cal) and
+    scored by log loss on the current season (ev). The chosen distribution keeps the
+    previous-season fit as its fixed baseline; drift during the current season is learned
+    separately, from graded live predictions (see bot_learner.calibration)."""
     names = ["normal", "sqrtnormal"] + (["poisson"] if stat in COUNT_STATS else [])
     line = proxy_line(ev.form)
     hit = (ev.y.values > line).astype(float)
@@ -293,70 +306,126 @@ def choose_dispersion(stat, cal, ev):
         ll = float(-np.mean(hit * np.log(p) + (1 - hit) * np.log(1 - p)))
         if best is None or ll < best[1]:
             best = (n, ll, p)
-    final = Dispersion(best[0]).fit(np.r_[cal.mu, ev.mu], np.r_[cal.y, ev.y])
-    return final, {"dist": best[0], **score_probs(best[2], hit)}
+    return Dispersion(best[0]).fit(cal.mu, cal.y), {"dist": best[0], **score_probs(best[2], hit)}
+
+
+def sample_weights(rows, decay):
+    """Recency weighting: each season back counts `decay` times as much."""
+    return np.power(decay, (CURRENT_SEASON - rows.season.values).clip(0))
+
+
+def fit_gbm(rows, target, cfg, classifier=False):
+    """Fit a gradient-boosted model with the given settings.
+
+    Recency weighting is applied by keeping each older-season row with probability
+    decay^(seasons back), with a fixed seed. That has the same expected effect as sample
+    weights, which make scikit-learn's histogram boosting about 25x slower."""
+    cls = HistGradientBoostingClassifier if classifier else HistGradientBoostingRegressor
+    decay = cfg.get("decay", 1.0)
+    if decay < 1:
+        keep = np.random.default_rng(7).random(len(rows)) < sample_weights(rows, decay)
+        rows = rows[keep]
+    return cls(**{**GBM, **cfg.get("params", {})}).fit(rows[PLAYER_X], rows[target])
+
+
+def player_frame(upcoming_games=None):
+    """Compiled player-game rows with the team-implied points each game was expected to score."""
+    p = pd.read_csv(PROCESSED / "player_games.csv", low_memory=False)
+    p = p.copy().assign(is_te=(p.position == "TE").astype(int))
+    if upcoming_games is not None and len(upcoming_games):
+        implied = pd.concat([
+            upcoming_games[["game_id", "home_team", "pred_home_score"]].set_axis(["game_id", "team", "model_implied"], axis=1),
+            upcoming_games[["game_id", "away_team", "pred_away_score"]].set_axis(["game_id", "team", "model_implied"], axis=1)])
+        p = p.merge(implied, on=["game_id", "team"], how="left")
+        p["vegas_implied"] = p.vegas_implied.fillna(p.model_implied)
+    p["kickoff"] = pd.to_datetime(p.kickoff)
+    return p
+
+
+def oos_predictions(rows, stat, season, cfg):
+    tr, te = rows[rows.season < season], rows[rows.season == season]
+    mu = fit_gbm(tr, stat, cfg).predict(te[PLAYER_X]).clip(0)
+    return pd.DataFrame({"mu": mu, "y": te[stat].values, "form": te[f"form_{stat}"].values})
+
+
+def base_dispersions(hist, learner):
+    """Baseline outcome distribution for every (group, stat), plus held-out scores."""
+    out, report = {}, {}
+    for group, positions in GROUPS.items():
+        h = hist[hist.position.isin(positions)]
+        for stat in PLAYER_TARGETS[positions[0]]:
+            rows = h[h[stat].notna()]
+            cfg = learner.champion(f"{group}|{stat}")
+            cal, ev = oos_predictions(rows, stat, CURRENT_SEASON - 1, cfg), oos_predictions(rows, stat, CURRENT_SEASON, cfg)
+            disp, probs = choose_dispersion(stat, cal, ev)
+            out[(group, stat)] = disp
+            report[f"{group} {STAT_LABELS[stat]}"] = {
+                "holdout_mae": float(np.mean(np.abs(ev.mu - ev.y))),
+                "baseline_mae": float(np.mean(np.abs(np.nan_to_num(ev.form) - ev.y))),
+                "rows": int(len(ev)), "model": cfg.get("name", "default"), **probs}
+    return out, report
+
+
+def dist_rows(f, label, mu, base, final, td=False):
+    bc, bs = (mu, np.sqrt(mu)) if td else base.params(mu)
+    c, sc = (final.params(mu) if not td else (mu * final.b, np.sqrt(mu * final.b)))
+    med = c ** 2 if final.dist == "sqrtnormal" else (np.floor(c) if td else c)
+    return pd.DataFrame({
+        "game_id": f.game_id.values, "season": f.season.values, "week": f.week.values,
+        "player_id": f.player_id.values, "player": f.player_display_name.values, "team": f.team.values,
+        "opp": f.opponent_team.values, "position": f.position.values, "stat": label, "projection": mu,
+        "median": np.clip(med, 0, None), "center": c, "scale": sc, "dist": final.dist,
+        "base_center": bc, "base_scale": bs})
+
+
+def td_dispersion():
+    d = Dispersion("poisson")
+    d.a, d.b, d.c, d.d, d.floor = 0.0, 1.0, 0.0, 1.0, 0.0
+    return d
 
 
 def fit_predict_players(upcoming_games: pd.DataFrame):
-    p = pd.read_csv(PROCESSED / "player_games.csv", low_memory=False)
-    p = p.copy().assign(is_te=(p.position == "TE").astype(int))
-    implied = pd.concat([
-        upcoming_games[["game_id", "home_team", "pred_home_score"]].set_axis(["game_id", "team", "model_implied"], axis=1),
-        upcoming_games[["game_id", "away_team", "pred_away_score"]].set_axis(["game_id", "team", "model_implied"], axis=1)])
-    p = p.merge(implied, on=["game_id", "team"], how="left")
-    p["vegas_implied"] = p.vegas_implied.fillna(p.model_implied)
+    import bot_learner as learner
 
+    p = player_frame(upcoming_games)
     hist = p[(p.played == True) & (p.career_games > 0)]  # noqa: E712
     future = p[(p.played == False) & (p.ruled_out != True)].copy()  # noqa: E712
-    report, out, dists, stat_models = {}, [], [], []
-
-    def oos(rows, stat, season):
-        tr, te = rows[rows.season < season], rows[rows.season == season]
-        mu = HistGradientBoostingRegressor(**GBM).fit(tr[PLAYER_X], tr[stat]).predict(te[PLAYER_X]).clip(0)
-        return pd.DataFrame({"mu": mu, "y": te[stat].values, "form": te[f"form_{stat}"].values})
-
+    bases, report = base_dispersions(hist, learner)
+    out, dists, stat_models = [], [], []
     for group, positions in GROUPS.items():
         h = hist[hist.position.isin(positions)]
         f = future[future.position.isin(positions)].copy()
         for stat in PLAYER_TARGETS[positions[0]]:
             rows = h[h[stat].notna()]
-            cal, ev = oos(rows, stat, CURRENT_SEASON - 1), oos(rows, stat, CURRENT_SEASON)
-            disp, probs = choose_dispersion(stat, cal, ev)
-            stat_models.append({"group": group, "stat": STAT_LABELS[stat], "dist": disp.dist, "a": disp.a, "b": disp.b,
-                                "c": disp.c, "d": disp.d, "floor": disp.floor})
-            report[f"{group} {STAT_LABELS[stat]}"] = {
-                "holdout_mae": float(np.mean(np.abs(ev.mu - ev.y))),
-                "baseline_mae": float(np.mean(np.abs(np.nan_to_num(ev.form) - ev.y))),
-                "rows": int(len(ev)), **probs}
+            label = STAT_LABELS[stat]
+            base = bases[(group, stat)]
+            final = learner.calibrated(group, label, base)  # baseline + correction learned from live results
+            stat_models.append({"group": group, "stat": label, "dist": final.dist, "a": final.a, "b": final.b,
+                                "c": final.c, "d": final.d, "floor": final.floor})
             if f.empty:
                 continue
-            mu = HistGradientBoostingRegressor(**GBM).fit(rows[PLAYER_X], rows[stat]).predict(f[PLAYER_X]).clip(0)
+            mu = fit_gbm(rows, stat, learner.champion(f"{group}|{stat}")).predict(f[PLAYER_X]).clip(0)
             f[f"proj_{stat}"] = mu
-            center, scale = disp.params(mu)
-            dists.append(pd.DataFrame({
-                "player_id": f.player_id, "player": f.player_display_name, "team": f.team, "opp": f.opponent_team,
-                "position": f.position, "stat": STAT_LABELS[stat], "projection": mu,
-                "median": [float(np.clip(x, 0, None)) for x in (center ** 2 if disp.dist == "sqrtnormal" else center)],
-                "center": center, "scale": scale, "dist": disp.dist}))
+            dists.append(dist_rows(f, label, mu, base, final))
 
         # Anytime TD (rushing or receiving): classifier on "scored at least once".
         scored = (h.total_tds.fillna(0) >= 1).astype(int)
+        cfg = learner.champion(f"{group}|anytime_td")
         tr = h.season < CURRENT_SEASON
-        c = HistGradientBoostingClassifier(**GBM).fit(h.loc[tr, PLAYER_X], scored[tr])
-        prob, actual = c.predict_proba(h.loc[~tr, PLAYER_X])[:, 1], scored[~tr].values
+        prob = fit_gbm(h.assign(_y=scored)[tr], "_y", cfg, classifier=True).predict_proba(h.loc[~tr, PLAYER_X])[:, 1]
+        actual = scored[~tr].values
         report[f"{group} Anytime TD"] = {"holdout_mae": None, "baseline_mae": None, "rows": int(len(actual)),
                                          "dist": "classifier", **score_probs(prob, actual),
                                          "brier_coinflip": float(np.mean((actual.mean() - actual) ** 2))}
+        td_final = learner.calibrated(group, STAT_LABELS["total_tds"], td_dispersion())
         stat_models.append({"group": group, "stat": STAT_LABELS["total_tds"], "dist": "poisson",
-                            "a": 0.0, "b": 1.0, "c": 0.0, "d": 1.0, "floor": 0.0})
+                            "a": 0.0, "b": td_final.b, "c": 0.0, "d": 1.0, "floor": 0.0})
         if not f.empty:
-            f["anytime_td_prob"] = HistGradientBoostingClassifier(**GBM).fit(h[PLAYER_X], scored).predict_proba(f[PLAYER_X])[:, 1]
-            mu_td = -np.log(1 - f.anytime_td_prob.clip(0, 0.99))  # Poisson mean consistent with P(TD >= 1)
+            raw = fit_gbm(h.assign(_y=scored), "_y", cfg, classifier=True).predict_proba(f[PLAYER_X])[:, 1]
+            mu_td = -np.log(1 - np.clip(raw, 0, 0.99))  # Poisson mean consistent with P(TD >= 1)
             f["proj_total_tds"] = mu_td
-            dists.append(pd.DataFrame({
-                "player_id": f.player_id, "player": f.player_display_name, "team": f.team, "opp": f.opponent_team,
-                "position": f.position, "stat": STAT_LABELS["total_tds"], "projection": mu_td, "median": np.floor(mu_td),
-                "center": mu_td, "scale": np.sqrt(mu_td), "dist": "poisson"}))
+            f["anytime_td_prob"] = 1 - np.exp(-mu_td * td_final.b)  # after live calibration
+            dists.append(dist_rows(f, STAT_LABELS["total_tds"], mu_td, None, td_final, td=True))
         out.append(f)
     proj = pd.concat(out, ignore_index=True) if out else pd.DataFrame()
     dist_table = pd.concat(dists, ignore_index=True) if dists else pd.DataFrame()
@@ -368,7 +437,7 @@ def run():
     import markets
 
     g = game_frame()
-    models, weights, team_report = fit_team(g)
+    models, weights, team_report, _ = fit_team(g)
     games = predict_games(g, models, weights, team_report)
     players, dists, player_report = fit_predict_players(games)
     games.to_csv(OUTPUT / "game_predictions.csv", index=False)

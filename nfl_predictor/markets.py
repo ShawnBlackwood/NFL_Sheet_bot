@@ -66,10 +66,13 @@ def polymarket_edges(games: pd.DataFrame, dists: pd.DataFrame) -> pd.DataFrame:
     props = {(norm_name(r.player), r.stat): r for r in dists.itertuples()} if len(dists) else {}
     rows = []
 
-    def add(game, market, side, prob, price, liq, kind, extra=""):
-        rows.append({"game": f"{game.away_team} @ {game.home_team}", "kickoff": game.gameday, "type": kind,
-                     "market": market, "side": side, "model_prob": float(prob), "price": price,
-                     "edge": float(prob) - price, "liquidity": round(liq), "note": extra, "prices_as_of": fetched_at})
+    def add(game, market, side, prob, price, liq, kind, extra="", settle=None, mid=None, outcome=0):
+        """settle describes how the bet is graded: s_type margin|total|team_score|player,
+        s_team, s_line, s_dir (+1 over/yes, -1 under/no), s_player, s_stat."""
+        rows.append({"game": f"{game.away_team} @ {game.home_team}", "game_id": game.game_id, "kickoff": game.gameday,
+                     "type": kind, "market": market, "side": side, "model_prob": float(prob), "price": price,
+                     "edge": float(prob) - price, "liquidity": round(liq), "note": extra, "prices_as_of": fetched_at,
+                     "market_id": str(mid), "outcome": outcome, **(settle or {})})
 
     for ev in events:
         markets = ev.get("markets", [])
@@ -88,6 +91,7 @@ def polymarket_edges(games: pd.DataFrame, dists: pd.DataFrame) -> pd.DataFrame:
         mu_h = game.pred_margin
         for m in markets:
             kind, q, liq = m.get("sportsMarketType"), quotes(m), float(m.get("liquidityNum") or 0)
+            mid = m.get("id") or m.get("conditionId")
             if q is None:
                 continue
             outcomes = json.loads(m["outcomes"])
@@ -101,24 +105,35 @@ def polymarket_edges(games: pd.DataFrame, dists: pd.DataFrame) -> pd.DataFrame:
                     p1 = ph if t1 == game.home_team else 1 - ph
                     vegas = game.vegas_home_prob if t1 == game.home_team else 1 - game.vegas_home_prob
                     note = f"Vegas no-vig {outcomes[0]} {100 * vegas:.1f}%" if pd.notna(vegas) else ""
-                    add(game, question, outcomes[0], p1, q[0], liq, "Moneyline", note)
-                    add(game, question, outcomes[1], 1 - p1, q[1], liq, "Moneyline", note)
+                    t2 = NICKNAMES.get(outcomes[1])
+                    add(game, question, outcomes[0], p1, q[0], liq, "Moneyline", note,
+                        {"s_type": "margin", "s_team": t1, "s_line": 0.0}, mid, 0)
+                    add(game, question, outcomes[1], 1 - p1, q[1], liq, "Moneyline", note,
+                        {"s_type": "margin", "s_team": t2, "s_line": 0.0}, mid, 1)
                 elif kind == "spreads":
                     t1 = NICKNAMES.get(re.match(r"Spread: (.+?) \(", question).group(1))
                     mu1 = mu_h if t1 == game.home_team else -mu_h
                     p1 = float(R['margin'].prob_over(mu1, -float(m["line"])))
-                    add(game, question, f"{outcomes[0]} {float(m['line']):+g}", p1, q[0], liq, "Spread")
-                    add(game, question, f"{outcomes[1]} {-float(m['line']):+g}", 1 - p1, q[1], liq, "Spread")
+                    t2 = game.away_team if t1 == game.home_team else game.home_team
+                    add(game, question, f"{outcomes[0]} {float(m['line']):+g}", p1, q[0], liq, "Spread", "",
+                        {"s_type": "margin", "s_team": t1, "s_line": float(m["line"])}, mid, 0)
+                    add(game, question, f"{outcomes[1]} {-float(m['line']):+g}", 1 - p1, q[1], liq, "Spread", "",
+                        {"s_type": "margin", "s_team": t2, "s_line": -float(m["line"])}, mid, 1)
                 elif kind == "totals":
                     p1 = float(R['total'].prob_over(game.pred_total, float(m["line"])))
-                    add(game, question, f"Over {m['line']}", p1, q[0], liq, "Total")
-                    add(game, question, f"Under {m['line']}", 1 - p1, q[1], liq, "Total")
+                    add(game, question, f"Over {m['line']}", p1, q[0], liq, "Total", "",
+                        {"s_type": "total", "s_line": float(m["line"]), "s_dir": 1}, mid, 0)
+                    add(game, question, f"Under {m['line']}", 1 - p1, q[1], liq, "Total", "",
+                        {"s_type": "total", "s_line": float(m["line"]), "s_dir": -1}, mid, 1)
                 else:
                     team = NICKNAMES.get(question.split(" Team Total")[0])
                     mu = game.pred_home_score if team == game.home_team else game.pred_away_score
                     p1 = float(R['team'].prob_over(mu, float(m["line"])))
-                    add(game, question, f"{question.split(' Team')[0]} Over {m['line']}", p1, q[0], liq, "Team Total")
-                    add(game, question, f"{question.split(' Team')[0]} Under {m['line']}", 1 - p1, q[1], liq, "Team Total")
+                    st = {"s_type": "team_score", "s_team": team, "s_line": float(m["line"])}
+                    add(game, question, f"{question.split(' Team')[0]} Over {m['line']}", p1, q[0], liq, "Team Total", "",
+                        {**st, "s_dir": 1}, mid, 0)
+                    add(game, question, f"{question.split(' Team')[0]} Under {m['line']}", 1 - p1, q[1], liq, "Team Total", "",
+                        {**st, "s_dir": -1}, mid, 1)
             elif kind in PROP_TYPES and liq >= PROP_MIN_LIQUIDITY:
                 stat, fixed = PROP_TYPES[kind]
                 name = question.split(":")[0]
@@ -130,8 +145,9 @@ def polymarket_edges(games: pd.DataFrame, dists: pd.DataFrame) -> pd.DataFrame:
                 label = {0.5: "Anytime TD", 1.5: "2+ TDs"}.get(fixed, f"{stat}")
                 yes, no = ("Yes", "No") if fixed is not None else (f"Over {line}", f"Under {line}")
                 note = f"proj {d.projection:.1f}" + (" · thin market" if liq < POLYMARKET_MIN_LIQUIDITY else "")
-                add(game, question, f"{name} {label} {yes}", p1, q[0], liq, "Player Prop", note)
-                add(game, question, f"{name} {label} {no}", 1 - p1, q[1], liq, "Player Prop", note)
+                st = {"s_type": "player", "s_player": d.player_id, "s_stat": stat, "s_line": line}
+                add(game, question, f"{name} {label} {yes}", p1, q[0], liq, "Player Prop", note, {**st, "s_dir": 1}, mid, 0)
+                add(game, question, f"{name} {label} {no}", 1 - p1, q[1], liq, "Player Prop", note, {**st, "s_dir": -1}, mid, 1)
     df = pd.DataFrame(rows)
     if df.empty:
         return df

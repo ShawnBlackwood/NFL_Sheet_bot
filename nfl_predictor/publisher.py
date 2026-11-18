@@ -30,7 +30,8 @@ STAT_COLUMNS = {  # Prop Board label -> player_games column (for grading)
     "Receiving Yards": "receiving_yards", "Targets": "targets", "Rush+Rec Yds": "rush_rec_yards",
     "Rush+Rec TDs": "total_tds", "Fantasy Score": "fantasy_pp",
 }
-TAB_ORDER = ["Overview", "Game Predictions", "Polymarket Edges", PROJ_TAB, CHECKER_TAB, PROP_LOG_TAB,
+TAB_ORDER = ["Overview", "Best Bets", "Game Predictions", "Polymarket Edges", PROJ_TAB, CHECKER_TAB, PROP_LOG_TAB,
+             "Learning",
              "Team Power", "Defense vs Position", "Injuries", "Model Accuracy", MODELS_TAB, LOG_TAB]
 PROJ_STATS = ["Pass Yards", "Pass TDs", "Pass Attempts", "Pass Completions", "Interceptions", "Pass+Rush Yds",
               "Rush Yards", "Rush Attempts", "Receptions", "Receiving Yards", "Targets", "Rush+Rec Yds", "Rush+Rec TDs"]
@@ -172,7 +173,7 @@ def player_tab(proj, dists, players_all):
     })], axis=1)
     return t.sort_values("Fantasy Score", ascending=False)
 
-def models_tab(stat_models):
+def models_tab(stat_models, pp_margin):
     """Distribution settings per position group and stat, plus the PrizePicks break-even inputs.
     Prop Checker turns a projection into a full outcome distribution with these numbers."""
     m = stat_models.copy()
@@ -184,15 +185,19 @@ def models_tab(stat_models):
     }).reset_index(drop=True)
     t[""], t["Input"], t["Value"] = "", "", pd.Series([""] * len(t), dtype=object)
     t = t.astype(object)
-    inputs = [("Break-even per pick, 2-pick Power (3x)", POWER_BE),
+    inputs = [("Required lean %, 2-pick Power", "=L5+L7"),
+              ("Required lean %, 5-6 pick Flex", "=L6+L7"),
+              ("", ""),
+              ("Break-even per pick, 2-pick Power (3x)", POWER_BE),
               ("Break-even per pick, 5-6 pick Flex", FLEX_BE),
+              ("Safety margin (learned by the bot from your Prop Log)", round(float(pp_margin), 4)),
               ("Source: PrizePicks payout tables; check current payouts in the app", "")]
     for i, (label, val) in enumerate(inputs):
         t.loc[i, "Input"], t.loc[i, "Value"] = label, val
     return t
 
 CHECKER_COLS = ["Player", "Stat", "Line", "Lean", "Lean %", "Over %", "Under %", "Projection", "Fair Line",
-                "Beats 2-Pick Power", "Beats Flex", "Pos", "Group", "Model Row", "Dist", "x", "Center", "Spread"]
+                "Clears 2-Pick Power", "Clears Flex", "Pos", "Group", "Model Row", "Dist", "x", "Center", "Spread"]
 
 
 def checker_row(i, player="", stat="", line=""):
@@ -228,6 +233,23 @@ def checker_tab(projections, n_rows=200):
             examples.append((b.Player, stat, float(np.floor(b[stat] * 0.9)) + 0.5))
     rows = [checker_row(i, *(examples[i - 2] if i - 2 < len(examples) else ())) for i in range(2, n_rows + 2)]
     return pd.DataFrame(rows, columns=CHECKER_COLS)
+
+def best_bets_tab():
+    path = OUTPUT / "best_bets.csv"
+    b = pd.read_csv(path) if path.exists() and path.stat().st_size > 5 else pd.DataFrame()
+    if b.empty:
+        return pd.DataFrame({"Note": ["No bet clears the learned edge threshold right now. That is a normal result."]})
+    return pd.DataFrame({
+        "Game": b.game, "Kickoff": b.kickoff, "Type": b.type, "Bet": b.side, "Fair %": r(100 * b.model_prob),
+        "Price ¢": r(100 * b.price), "Edge (pts)": r(100 * b.edge), "Stake (% bankroll)": r(100 * b.stake, 2),
+        "Liquidity $": b.liquidity, "Note": b.note.fillna(""),
+    })
+
+
+def learning_tab():
+    path = OUTPUT / "learning_report.csv"
+    return pd.read_csv(path) if path.exists() else pd.DataFrame({"Note": ["Learner has not run yet"]})
+
 
 def team_tab(tg):
     snap = first_unplayed(tg, "team").set_index("team")
@@ -317,7 +339,14 @@ def overview_tab(report, manifest, week, prop_log):
                            f"~{t['result']['games']:,} games), using the real historical spread of outcomes (keeps key numbers 3 and 7)."],
         ["Prop probabilities", "Gradient-boosted projections plus a fitted outcome distribution per stat (skewed for yardage). "
                                "Model Accuracy shows how often ≥58% picks hit on held-out games."],
+        ["How the bots learn", "Every prediction is stored and graded after the game. Each run, stats whose recent "
+                               "predictions ran high, low, too tight or too wide get a correction (scaled by how much evidence "
+                               "there is). Weekly, competing model settings are scored on games they were not trained on and "
+                               "the best one is promoted. Bet thresholds tighten if Best Bets lose money or the market moves "
+                               "against them, and relax when they win."],
         ["", ""],
+        ["Best Bets", "Polymarket bets that clear the learned edge threshold, with a suggested stake (% of bankroll, fractional Kelly)"],
+        ["Learning", "Scoreboard of graded predictions, learned corrections, champion models and the decision thresholds"],
         ["Game Predictions", "Pick, fair win %, Vegas no-vig %, Polymarket price, fair / Vegas / stats-only spread and total, form, weather, head-to-head, injuries"],
         ["Polymarket Edges", "Polymarket NFL markets with at least 1 point of edge vs fair value, best first (game markets priced 10-90¢; player props need $100+ liquidity)"],
         ["Player Projections", "Projected average for every PrizePicks stat, fantasy floor/ceiling, anytime TD %, snap %, usage, vacated teammate usage, matchup"],
@@ -442,7 +471,7 @@ def write_xlsx(tabs, path):
                         cell.fill = PatternFill("solid", fgColor="FFF7CC")
                 ws.column_dimensions.group("L", "R", outline_level=1, hidden=False)
             if name == MODELS_TAB:
-                for row in ws.iter_rows(min_row=2, max_row=3, min_col=12, max_col=12):
+                for row in ws.iter_rows(min_row=2, max_row=7, min_col=12, max_col=12):
                     for cell in row:
                         cell.number_format = "0.0%"
                         cell.font = Font(color="0000FF")
@@ -499,7 +528,7 @@ def write_gsheet(sh, tabs, checker):
             {"addDimensionGroup": {"range": {"sheetId": ws.id, "dimension": "COLUMNS", "startIndex": 11, "endIndex": 18}}}]})
     models_ws = {w.title: w for w in sh.worksheets()}.get(MODELS_TAB)
     if models_ws:
-        models_ws.format("L2:L3", {"numberFormat": {"type": "PERCENT", "pattern": "0.0%"},
+        models_ws.format("L2:L7", {"numberFormat": {"type": "PERCENT", "pattern": "0.0%"},
                                    "textFormat": {"foregroundColor": {"red": 0, "green": 0, "blue": 1}}})
     if "Sheet1" in existing and "Sheet1" not in tabs and len(sh.worksheets()) > 1:
         sh.del_worksheet(existing["Sheet1"])
@@ -540,9 +569,12 @@ def build():
 
     eligible = eligible_players(proj, inj)
     stat_models = pd.read_csv(OUTPUT / "stat_models.csv")
+    learner_state = __import__("bot_learner").state()
     projections = player_tab(eligible, dists, players_all)
     tabs = {
         "Overview": overview_tab(report, manifest, week, prop_log),
+        "Best Bets": best_bets_tab(),
+        "Learning": learning_tab(),
         "Game Predictions": game_tab(pred, games, inj, edges),
         "Polymarket Edges": edges_tab(edges),
         PROJ_TAB: projections,
@@ -551,7 +583,7 @@ def build():
         "Defense vs Position": dvp_tab(dvp),
         "Injuries": injury_tab(inj),
         "Model Accuracy": accuracy_tab(report),
-        MODELS_TAB: models_tab(stat_models),
+        MODELS_TAB: models_tab(stat_models, learner_state["decisions"]["pp_margin"]),
         LOG_TAB: log,
     }
     return tabs, checker_tab(projections), sh

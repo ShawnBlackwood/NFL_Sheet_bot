@@ -9,15 +9,25 @@ on:
     - cron: '05 20 * * 0'    # Sunday late games (4:05 / 4:25 pm ET)
     - cron: '55 23 * * 0,1,4' # Sunday, Monday and Thursday night games
   workflow_dispatch:
+    inputs:
+      retune:
+        description: 'Force champion/challenger model retuning this run'
+        type: boolean
+        default: false
 
 concurrency:
   group: nfl-predictor
   cancel-in-progress: false
 
+permissions:
+  contents: write   # to save the learning memory to the nfl-model-memory branch
+
 jobs:
   update-predictions:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
+    env:
+      NFL_MEMORY_DIR: ${{ github.workspace }}/model-memory
     defaults:
       run:
         working-directory: nfl_predictor
@@ -45,20 +55,52 @@ jobs:
           key: nfl-raw-${{ github.run_id }}
           restore-keys: nfl-raw-
 
+      # The learner's memory (every past prediction, its grade, learned corrections,
+      # champion models, decision thresholds) lives on its own branch.
+      - name: Load model memory
+        working-directory: .
+        run: |
+          if git fetch --depth=1 origin nfl-model-memory 2>/dev/null; then
+            git worktree add model-memory FETCH_HEAD
+            git -C model-memory checkout -B nfl-model-memory
+          else
+            git worktree add --detach model-memory
+            git -C model-memory checkout --orphan nfl-model-memory
+            git -C model-memory rm -rfq .
+          fi
+
       - name: Bot 1 - Collect raw data and market prices
         run: python bot_collector.py
 
       - name: Bot 2 - Compile and organize datasets
         run: python bot_compiler.py
 
+      - name: Bot 4 - Grade past predictions, recalibrate, retune, adjust thresholds
+        env:
+          NFL_RETUNE: ${{ inputs.retune && '1' || '' }}
+        run: python bot_learner.py learn
+
       - name: Bot 3 - Train models and predict upcoming week
         run: python bot_predictor.py
+
+      - name: Bot 4 - Store predictions, pick Best Bets, write learning report
+        run: python bot_learner.py record
 
       - name: Publish to spreadsheet
         env:
           GOOGLE_CREDS_JSON: ${{ secrets.GOOGLE_CREDS_JSON }}
           NFL_SPREADSHEET_ID: ${{ secrets.NFL_SPREADSHEET_ID }}
         run: python publisher.py
+
+      - name: Save model memory
+        if: always()
+        working-directory: model-memory
+        run: |
+          git add -A
+          if git diff --cached --quiet; then echo "No memory changes"; exit 0; fi
+          git -c user.name="nfl-learner-bot" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -qm "Model memory update ${{ github.run_id }}"
+          git push origin nfl-model-memory
 
       - name: Upload Excel workbook
         uses: actions/upload-artifact@v4
