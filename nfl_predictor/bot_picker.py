@@ -223,17 +223,65 @@ def open_exposure(slips, platform):
     return float(slips[slips.status == "placed"][COST[platform]].fillna(0).sum())
 
 
+MIN_STAKE = 1.0  # no slip is ever staked under $1
+
+
 def pm_basket(legs, stake):
     """Polymarket has no parlays: split the stake across legs that have a market, at the ask."""
     avail = [l for l in legs if l.get("pm_price") == l.get("pm_price") and 0.02 < (l.get("pm_price") or 0) < 0.98]
     if not avail:
         return [], 0.0
     per = stake / len(legs)  # same per-leg amount as an even split; unavailable legs stay in cash
+    per = max(per, MIN_STAKE / len(avail))  # a slip never costs under $1
     basket = [{"player": l["player"], "stat": l["stat"], "line": l.get("pm_line", l["line"]), "pick": l["pick"],
                "price": l["pm_price"],
                "contracts": round(per / l["pm_price"], 4), "cost": round(per, 2), "game_id": l["game_id"],
                "player_id": l["player_id"]} for l in avail]
     return basket, round(per * len(avail), 2)
+
+
+def stake_size(risk, bank):
+    """Bank money for one slip: the risk level's share of the balance, in whole dollars, never under $1."""
+    return float(max(MIN_STAKE, round(STAKE_PCT[risk] * bank)))
+
+
+def plan_stakes(slips, ledger):
+    """Give every proposed slip the money each platform's bank would put on it if placed now.
+
+    Same rules as placement: Green 5% / Yellow 3% / Red 1.5% of the platform balance (min $1),
+    and all open plus planned slips together stay within MAX_OPEN_EXPOSURE of the balance.
+    Earlier kickoffs get first call on the budget, since they are placed first."""
+    slips = slips.copy()
+    bank = {p: balance(ledger, p) for p in PLATFORMS}
+    used = {p: open_exposure(slips, p) for p in PLATFORMS}
+    room = lambda p, amt: amt <= bank[p] and used[p] + amt <= MAX_OPEN_EXPOSURE * bank[p]  # noqa: E731
+    todo = slips[slips.status == "proposed"].sort_values("earliest_kickoff", kind="stable")
+    for i, s in todo.iterrows():
+        legs_i = json.loads(s.legs)
+        pp = stake_size(s.risk, bank["PrizePicks"])
+        if not room("PrizePicks", pp):
+            slips.loc[i, ["pp_stake", "ud_stake", "pm_cost", "pm_basket", "pm_coverage", "stake_note"]] = [
+                0.0, 0.0, 0.0, "[]", "", "no stake: over the 25% money-at-risk limit"]
+            continue
+        notes = []
+        ud = stake_size(s.risk, bank["Underdog"])
+        if not s.ud_ev > 1.0:
+            ud = 0.0
+            notes.append("Underdog skipped: payouts not profitable on average")
+        elif not room("Underdog", ud):
+            ud = 0.0
+            notes.append("Underdog skipped: money-at-risk limit")
+        basket, cost = pm_basket(legs_i, pp)
+        if cost > 0 and not room("Polymarket", cost):
+            basket, cost = [], 0.0
+            notes.append("Polymarket skipped: money-at-risk limit")
+        used["PrizePicks"] += pp
+        used["Underdog"] += ud
+        used["Polymarket"] += cost
+        slips.loc[i, ["pp_stake", "ud_stake", "pm_cost", "pm_basket", "pm_coverage", "stake_note"]] = [
+            pp, ud, cost, json.dumps(basket), f"{len(basket)}/{len(legs_i)} legs",
+            "; ".join(["planned: placed within 4 hours of kickoff"] + notes)]
+    return slips
 
 
 def ledger_add(ledger, when, platform, slip_id, kind, amount, note=""):
@@ -317,7 +365,7 @@ def run(inbox: pd.DataFrame | None = None):
     for c, d in [("slip_id", ""), ("mode", ""), ("n", 0), ("risk", ""), ("ev", np.nan), ("p_profit", np.nan),
                  ("p_all", np.nan), ("earliest_kickoff", ""), ("line_source", ""), ("legs", "[]"), ("status", ""), ("pm_basket", "[]"), ("pp_stake", 0.0), ("pm_cost", 0.0), ("placed_at", ""),
                  ("ud_stake", 0.0), ("ud_payout", np.nan), ("ud_ev", np.nan), ("ud_p_profit", np.nan),
-                 ("pm_coverage", ""), ("leg_results", ""), ("pp_payout", np.nan), ("pm_payout", np.nan), ("settled_at", "")]:
+                 ("pm_coverage", ""), ("stake_note", ""), ("leg_results", ""), ("pp_payout", np.nan), ("pm_payout", np.nan), ("settled_at", "")]:
         if c not in slips:
             slips[c] = d
         elif isinstance(d, str):
@@ -340,35 +388,28 @@ def run(inbox: pd.DataFrame | None = None):
                          week=int(pd.read_csv(LATEST / "game_predictions.csv").week.min()))
         slips = pd.concat([slips, new], ignore_index=True)
 
-    # 3. Place proposals that are within the betting window, like a user locking in entries.
+    # 3. Size every proposal from the banks, then place those within the betting window,
+    #    like a user locking in entries. Placed slips keep the money they were given.
+    slips = plan_stakes(slips, ledger)
     for i, s in slips[slips.status == "proposed"].iterrows():
         kick = pd.to_datetime(s.earliest_kickoff)
         if not (now_et < kick <= now_et + PLACE_WINDOW):
             continue
-        pp_bal = balance(ledger, "PrizePicks")
-        stake = max(1.0, round(STAKE_PCT[s.risk] * pp_bal))
-        if open_exposure(slips, "PrizePicks") + stake > MAX_OPEN_EXPOSURE * pp_bal or stake > pp_bal:
+        if not s.pp_stake > 0:
             slips.loc[i, "status"] = "skipped (exposure limit)"
             continue
         legs_i = json.loads(s.legs)
-        basket, cost = pm_basket(legs_i, stake)
-        pm_bal = balance(ledger, "Polymarket")
-        if cost > 0 and (open_exposure(slips, "Polymarket") + cost > MAX_OPEN_EXPOSURE * pm_bal or cost > pm_bal):
-            basket, cost = [], 0.0
-        # Underdog: same slip, its own account, played only if its payouts make it positive-EV.
-        ud_bal = balance(ledger, "Underdog")
-        ud_stake = max(1.0, round(STAKE_PCT[s.risk] * ud_bal))
-        if not (s.ud_ev > 1.0 and open_exposure(slips, "Underdog") + ud_stake <= MAX_OPEN_EXPOSURE * ud_bal
-                and ud_stake <= ud_bal):
-            ud_stake = 0.0
-        slips.loc[i, ["status", "placed_at", "pp_stake", "ud_stake", "pm_cost", "pm_basket", "pm_coverage"]] = [
-            "placed", stamp, stake, ud_stake, cost, json.dumps(basket), f"{len(basket)}/{len(legs_i)} legs"]
-        ledger = ledger_add(ledger, stamp, "PrizePicks", s.slip_id, "stake", -stake, f"{s.risk} {s['mode']} {s.n}-pick")
-        if ud_stake > 0:
+        basket = json.loads(s.pm_basket)
+        slips.loc[i, ["status", "placed_at", "stake_note"]] = ["placed", stamp, "placed"]
+        ledger = ledger_add(ledger, stamp, "PrizePicks", s.slip_id, "stake", -s.pp_stake,
+                            f"{s.risk} {s['mode']} {s.n}-pick")
+        if s.ud_stake > 0:
             ud_name = PICKEM["Underdog"]["names"][s["mode"]]
-            ledger = ledger_add(ledger, stamp, "Underdog", s.slip_id, "stake", -ud_stake, f"{s.risk} {ud_name} {s.n}-pick")
-        if cost > 0:
-            ledger = ledger_add(ledger, stamp, "Polymarket", s.slip_id, "stake", -cost, f"{len(basket)} contracts")
+            ledger = ledger_add(ledger, stamp, "Underdog", s.slip_id, "stake", -s.ud_stake,
+                                f"{s.risk} {ud_name} {s.n}-pick")
+        if s.pm_cost > 0:
+            ledger = ledger_add(ledger, stamp, "Polymarket", s.slip_id, "stake", -s.pm_cost,
+                                f"{len(basket)} of {len(legs_i)} legs as contracts")
 
     slips.to_csv(SLIPS_FILE, index=False, compression="gzip")
     ledger.to_csv(LEDGER_FILE, index=False, compression="gzip")
@@ -398,20 +439,29 @@ def slips_tab(slips) -> pd.DataFrame:
         return np.round([np.nan_to_num(st) * (t["Power"][n] if m == "Power" else t["Flex"].get(n, {}).get(n, 0))
                          for st, n, m in zip(stakes, s.n.astype(int), s["mode"])], 2)
     col = lambda c, d=np.nan: s[c] if c in s else pd.Series(d, index=s.index)  # noqa: E731
+    pp_st, ud_st, pm_cost = col("pp_stake", 0.0).fillna(0), col("ud_stake", 0.0).fillna(0), col("pm_cost", 0.0).fillna(0)
+    pm_max = [round(sum(b.get("contracts", 0) for b in json.loads(x or "[]")), 2) for x in col("pm_basket", "[]")]
     return pd.DataFrame({
         "Status": s.status.str.title(), "Risk": s.risk, "Lines": s.line_source,
         "Type": s["mode"] + " " + s.n.astype(int).astype(str) + "-pick",
         "Legs": [leg_text(l) for l in legs], "Chance All Hit %": (100 * s.p_all).round(1),
         "Chance of Profit %": (100 * s.p_profit).round(1), "Expected Return per $1": s.ev.round(2),
         "First Kickoff (ET)": s.earliest_kickoff.astype(str).str[:16],
-        "PrizePicks Stake $": s.pp_stake.round(2), "PrizePicks Max Payout $": max_pay(s.pp_stake, "PrizePicks"),
+        "Total Stake $": (pp_st + ud_st + pm_cost).round(2),
+        "PrizePicks Stake $": pp_st.round(2),
+        "PrizePicks Expected Payout $": (pp_st * s.ev).round(2),
+        "PrizePicks Max Payout $": max_pay(pp_st, "PrizePicks"),
         "PrizePicks Payout $": col("pp_payout"),
         "Underdog Type": s["mode"].map(PICKEM["Underdog"]["names"]),
         "Underdog Return per $1": col("ud_ev").round(2), "Underdog Chance of Profit %": (100 * col("ud_p_profit")).round(1),
-        "Underdog Stake $": col("ud_stake", 0.0).round(2), "Underdog Max Payout $": max_pay(col("ud_stake", 0.0), "Underdog"),
+        "Underdog Stake $": ud_st.round(2),
+        "Underdog Expected Payout $": (ud_st * col("ud_ev").fillna(0)).round(2),
+        "Underdog Max Payout $": max_pay(ud_st, "Underdog"),
         "Underdog Payout $": col("ud_payout"),
         "Polymarket Legs Available": col("pm_coverage", "").fillna(""),
-        "Polymarket Cost $": s.pm_cost.round(2), "Polymarket Payout $": col("pm_payout"),
+        "Polymarket Cost $": pm_cost.round(2), "Polymarket Max Payout $": pm_max,
+        "Polymarket Payout $": col("pm_payout"),
+        "Stake Note": col("stake_note", "").fillna(""),
         "Leg Results": col("leg_results", "").fillna(""), "Placed (UTC)": col("placed_at", "").fillna(""),
     })
 
@@ -450,6 +500,10 @@ def account_tab(slips, ledger) -> pd.DataFrame:
     add("Account", "Current balance $", each("balance"))
     add("Account", "Net profit / loss $", [round(stats[p]["balance"] - PICKER_BANKROLL, 2) for p in PLATFORMS])
     add("Account", "Money at risk now $", each("open"), f"cap: {MAX_OPEN_EXPOSURE:.0%} of balance")
+    planned = slips[slips.status == "proposed"] if len(slips) else slips
+    add("Account", "Planned for proposed slips $",
+        [round(float(planned[COST[p]].fillna(0).sum()), 2) if len(planned) and COST[p] in planned else 0.0
+         for p in PLATFORMS], "taken from the bank when each slip is placed (4 hours before kickoff)")
     add("Results", "Total staked $", each("staked"))
     add("Results", "Total returned $", each("returned"))
     add("Results", "ROI on settled slips", [round((stats[p]["returned"] - stats[p]["settled_staked"]) / stats[p]["settled_staked"], 3)
