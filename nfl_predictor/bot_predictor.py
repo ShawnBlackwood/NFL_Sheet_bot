@@ -328,6 +328,18 @@ def fit_gbm(rows, target, cfg, classifier=False):
     return cls(**{**GBM, **cfg.get("params", {})}).fit(rows[PLAYER_X], rows[target])
 
 
+def td_probability(train_rows, predict_rows):
+    """P(at least one rushing/receiving TD): the average of every candidate model setting.
+
+    Touchdowns are rare (about 14% of QB games), so single models swing a lot from one
+    setting to another for individual players. Averaging the candidates is steadier and
+    scored as well as the best single setting on held-out games."""
+    import bot_learner as learner
+    rows = train_rows.assign(_y=(train_rows.total_tds.fillna(0) >= 1).astype(int))
+    return np.mean([fit_gbm(rows, "_y", cfg, classifier=True).predict_proba(predict_rows[PLAYER_X])[:, 1]
+                    for cfg in learner.CANDIDATES], axis=0)
+
+
 def player_frame(upcoming_games=None):
     """Compiled player-game rows with the team-implied points each game was expected to score."""
     p = pd.read_csv(PROCESSED / "player_games.csv", low_memory=False)
@@ -410,9 +422,8 @@ def fit_predict_players(upcoming_games: pd.DataFrame):
 
         # Anytime TD (rushing or receiving): classifier on "scored at least once".
         scored = (h.total_tds.fillna(0) >= 1).astype(int)
-        cfg = learner.champion(f"{group}|anytime_td")
         tr = h.season < CURRENT_SEASON
-        prob = fit_gbm(h.assign(_y=scored)[tr], "_y", cfg, classifier=True).predict_proba(h.loc[~tr, PLAYER_X])[:, 1]
+        prob = td_probability(h[tr], h[~tr])
         actual = scored[~tr].values
         report[f"{group} Anytime TD"] = {"holdout_mae": None, "baseline_mae": None, "rows": int(len(actual)),
                                          "dist": "classifier", **score_probs(prob, actual),
@@ -421,7 +432,7 @@ def fit_predict_players(upcoming_games: pd.DataFrame):
         stat_models.append({"group": group, "stat": STAT_LABELS["total_tds"], "dist": "poisson",
                             "a": 0.0, "b": td_final.b, "c": 0.0, "d": 1.0, "floor": 0.0})
         if not f.empty:
-            raw = fit_gbm(h.assign(_y=scored), "_y", cfg, classifier=True).predict_proba(f[PLAYER_X])[:, 1]
+            raw = td_probability(h, f)
             mu_td = -np.log(1 - np.clip(raw, 0, 0.99))  # Poisson mean consistent with P(TD >= 1)
             f["proj_total_tds"] = mu_td
             f["anytime_td_prob"] = 1 - np.exp(-mu_td * td_final.b)  # after live calibration

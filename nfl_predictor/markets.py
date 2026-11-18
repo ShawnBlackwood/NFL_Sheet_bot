@@ -154,4 +154,7 @@ def polymarket_edges(games: pd.DataFrame, dists: pd.DataFrame) -> pd.DataFrame:
     game = df.type != "Player Prop"
     lo, hi = GAME_PRICE_RANGE
     df = df[(game & df.price.between(lo, hi)) | (~game & df.price.between(0.05, 0.95))]
+    from bot_learner import MAX_TRUSTED_EDGE
+    big = df.edge > MAX_TRUSTED_EDGE
+    df.loc[big, "note"] = (df.loc[big, "note"].fillna("") + " · edge too large to trust: likely model error").str.lstrip(" ·")
     return df.sort_values("edge", ascending=False).reset_index(drop=True)
