@@ -9,6 +9,7 @@ Tabs the bot owns are rewritten on every run. Two tabs keep their history:
 Prop Checker itself is yours: the bot creates it once and never overwrites it.
 """
 import json
+import os
 from datetime import datetime, timezone
 
 import numpy as np
@@ -479,14 +480,43 @@ def write_xlsx(tabs, path):
                         cell.font = Font(color="0000FF")
 
 
+def report_to_github(text: str):
+    """Show a message on the GitHub Actions run summary page (and in the log)."""
+    print(text)
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a") as f:
+            f.write(text + "\n")
+
+
 def gsheet():
     import gspread
+    from google.auth.exceptions import RefreshError
     from google.oauth2.service_account import Credentials
     creds = json.loads(GOOGLE_CREDS_JSON)
     if "private_key" in creds:
         creds["private_key"] = creds["private_key"].replace("\\n", "\n")
+    email = creds.get("client_email", "(no client_email in GOOGLE_CREDS_JSON)")
+    print(f"Publisher: writing to Google Sheets as service account {email}")
     c = Credentials.from_service_account_info(creds, scopes=["https://www.googleapis.com/auth/spreadsheets"])
-    return gspread.authorize(c).open_by_key(SPREADSHEET_ID)
+    try:
+        return gspread.authorize(c).open_by_key(SPREADSHEET_ID)
+    except (gspread.exceptions.APIError, gspread.exceptions.SpreadsheetNotFound, PermissionError) as e:
+        report_to_github(
+            "## The bot can't open the NFL Spreadsheet yet\n\n"
+            f"Share the sheet with this service account as **Editor**:\n\n`{email}`\n\n"
+            "Open the sheet, click Share, paste the address, choose Editor, untick Notify people, and Send. "
+            "Then re-run this workflow. Also check that the NFL_SPREADSHEET_ID secret is the ID from the sheet's URL.\n\n"
+            f"Google's response: {e}")
+        raise SystemExit(1)
+    except RefreshError as e:
+        report_to_github(
+            "## Google rejected the bot's login\n\n"
+            f"The service-account key in the GOOGLE_CREDS_JSON secret (for `{email}`) was refused. The key may have "
+            "been deleted or disabled, or the secret may not contain the full JSON key file. Create a new key in "
+            "Google Cloud (IAM & Admin, Service Accounts, Keys, Add key, JSON) and paste the whole file into the "
+            f"GOOGLE_CREDS_JSON secret.\n\nGoogle's response: {e}")
+        raise SystemExit(1)
 
 
 def read_tab(sh, name) -> pd.DataFrame:
@@ -600,7 +630,13 @@ def run():
         write_gsheet(sh, tabs, checker)
         print(f"Publisher: updated Google Sheet {SPREADSHEET_ID}")
     else:
-        print("Publisher: NFL_SPREADSHEET_ID / GOOGLE_CREDS_JSON not set — skipped Google Sheets")
+        missing = [n for n, v in [("NFL_SPREADSHEET_ID", SPREADSHEET_ID), ("GOOGLE_CREDS_JSON", GOOGLE_CREDS_JSON)] if not v]
+        msg = f"Google Sheets skipped: missing {', '.join(missing)}. The Excel file was still written."
+        if os.environ.get("GITHUB_ACTIONS"):
+            report_to_github("## " + msg + "\n\nAdd the missing repository secret under Settings, "
+                             "Secrets and variables, Actions, then re-run this workflow.")
+        else:
+            print("Publisher: " + msg)
 
 
 if __name__ == "__main__":
