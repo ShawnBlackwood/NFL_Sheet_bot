@@ -12,6 +12,13 @@
         "gbm-d2-fast": 64.5981572352424,
         "gbm-d3-reg": 64.5565052472581
       },
+      "tstats": {
+        "gbm-d3": 0.0,
+        "gbm-d3-recent": -1.058691525937605,
+        "gbm-d4-slow": -0.20133243817760468,
+        "gbm-d2-fast": -1.2128149424842034,
+        "gbm-d3-reg": -1.083306138232687
+      },
       "metric": "MAE",
       "tested_on": 2026,
       "since": "2026-11-18"
@@ -27,6 +34,13 @@
         "gbm-d4-slow": 0.8759155969940401,
         "gbm-d2-fast": 0.891088302762224,
         "gbm-d3-reg": 0.8833752648099362
+      },
+      "tstats": {
+        "gbm-d3": 0.0,
+        "gbm-d3-recent": -1.040212366263567,
+        "gbm-d4-slow": -2.8119035786437974,
+        "gbm-d2-fast": -2.9679562362218075,
+        "gbm-d3-reg": -2.23996784045721
       },
       "metric": "MAE",
       "tested_on": 2026,
@@ -44,6 +58,13 @@
         "gbm-d2-fast": 7.6016885168035975,
         "gbm-d3-reg": 7.551667945697454
       },
+      "tstats": {
+        "gbm-d3": 0.0,
+        "gbm-d3-recent": -1.0922245606800987,
+        "gbm-d4-slow": -0.4813052283565517,
+        "gbm-d2-fast": -1.3610315742830508,
+        "gbm-d3-reg": -0.8870307131251746
+      },
       "metric": "MAE",
       "tested_on": 2026,
       "since": "2026-11-18"
@@ -58,7 +79,14 @@
         "gbm-d3-recent": 5.273621487624212,
         "gbm-d4-slow": 5.2542705620028585,
         "gbm-d2-fast": 5.2667979613319655,
-        "gbm-d3-reg": 5.30757235087015
+        "gbm-d3-reg": 5.314030981095821
+      },
+      "tstats": {
+        "gbm-d3": 0.0,
+        "gbm-d3-recent": -0.877577439448991,
+        "gbm-d4-slow": -1.0693113936454335,
+        "gbm-d2-fast": -0.9732479851391878,
+        "gbm-d3-reg": -1.3988457710112572
       },
       "metric": "MAE",
       "tested_on": 2026,
@@ -76,20 +104,22 @@
         "gbm-d2-fast": 0.6300755374978014,
         "gbm-d3-reg": 0.6299080250364733
       },
+      "tstats": {
+        "gbm-d3": 0.0,
+        "gbm-d3-recent": 0.1717405880844536,
+        "gbm-d4-slow": 0.07326171547763971,
+        "gbm-d2-fast": -0.8537069010578339,
+        "gbm-d3-reg": -0.712134636051274
+      },
       "metric": "MAE",
       "tested_on": 2026,
       "since": "2026-11-18"
     },
     "QB|rushing_yards": {
-      "name": "gbm-d4-slow",
-      "params": {
-        "max_depth": 4,
-        "learning_rate": 0.03,
-        "max_iter": 500,
-        "min_samples_leaf": 40
-      },
+      "name": "gbm-d3",
+      "params": {},
       "decay": 1.0,
-      "score": 11.413764154095848,
+      "score": 11.5547027308873,
       "scores": {
         "gbm-d3": 11.5547027308873,
         "gbm-d3-recent": 12.175326853109516,
@@ -97,10 +127,16 @@
         "gbm-d2-fast": 11.722931534332385,
         "gbm-d3-reg": 11.57140629693993
       },
+      "tstats": {
+        "gbm-d3": 0.0,
+        "gbm-d3-recent": -2.198698905912165,
+        "gbm-d4-slow": 1.012816073652266,
+        "gbm-d2-fast": -0.9136179641126275,
+        "gbm-d3-reg": -0.08768454837306365
+      },
       "metric": "MAE",
       "tested_on": 2026,
-      "since": "2026-11-18",
-      "replaced": "gbm-d3"
+      "since": "2026-11-18"
     },
     "QB|pass_rush_yards": {
       "name": "gbm-d3",
@@ -110,9 +146,16 @@
       "scores": {
         "gbm-d3": 66.36557308378826,
         "gbm-d3-recent": 67.24069525364841,
-        "gbm-d4-slow": 67.1407125085371,
+        "gbm-d4-slow": 67.05254983607111,
         "gbm-d2-fast": 66.99060310777057,
         "gbm-d3-reg": 67.45735936769398
+      },
+      "tstats": {
+        "gbm-d3": 0.0,
+        "gbm-d3-recent": -0.7601827930085339,
+        "gbm-d4-slow": -0.9927998800532188,
+        "gbm-d2-fast": -0.6017044827870379,
+        "gbm-d3-reg": -0.961084278322069
       },
       "metric": "MAE",
       "tested_on": 2026,
@@ -130,30 +173,16 @@
         "gbm-d2-fast": 6.324753738434639,
         "gbm-d3-reg": 6.252220789289677
       },
+      "tstats": {
+        "gbm-d3": 0.0,
+        "gbm-d3-recent": -0.932257312847309,
+        "gbm-d4-slow": -1.2801788870109678,
+        "gbm-d2-fast": -1.7646431722367366,
+        "gbm-d3-reg": -0.8089987563345731
+      },
       "metric": "MAE",
       "tested_on": 2026,
       "since": "2026-11-18"
-    },
-    "QB|anytime_td": {
-      "name": "gbm-d3-reg",
-      "params": {
-        "max_iter": 400,
-        "min_samples_leaf": 60,
-        "l2_regularization": 5.0
-      },
-      "decay": 0.85,
-      "score": 0.3798412272318579,
-      "scores": {
-        "gbm-d3": 0.3896925278669296,
-        "gbm-d3-recent": 0.3918901752131522,
-        "gbm-d4-slow": 0.3978056560869795,
-        "gbm-d2-fast": 0.4095925251929544,
-        "gbm-d3-reg": 0.3798412272318579
-      },
-      "metric": "log loss",
-      "tested_on": 2026,
-      "since": "2026-11-18",
-      "replaced": "gbm-d3"
     },
     "RB|rushing_yards": {
       "name": "gbm-d3",
@@ -162,42 +191,50 @@
       "score": 18.867064275263036,
       "scores": {
         "gbm-d3": 18.867064275263036,
-        "gbm-d3-recent": 19.488866275801236,
+        "gbm-d3-recent": 19.462312675414815,
         "gbm-d4-slow": 19.017260298669246,
         "gbm-d2-fast": 18.93723555179784,
         "gbm-d3-reg": 18.79339461137201
+      },
+      "tstats": {
+        "gbm-d3": 0.0,
+        "gbm-d3-recent": -3.140695096334401,
+        "gbm-d4-slow": -1.2672621669372537,
+        "gbm-d2-fast": -0.4069182317334633,
+        "gbm-d3-reg": 0.415725060598222
       },
       "metric": "MAE",
       "tested_on": 2026,
       "since": "2026-11-18"
     },
     "RB|carries": {
-      "name": "gbm-d3-recent",
+      "name": "gbm-d3",
       "params": {},
-      "decay": 0.7,
-      "score": 3.316979314696762,
+      "decay": 1.0,
+      "score": 3.36991350658502,
       "scores": {
         "gbm-d3": 3.36991350658502,
-        "gbm-d3-recent": 3.316979314696762,
+        "gbm-d3-recent": 3.327073179959579,
         "gbm-d4-slow": 3.353998818015034,
         "gbm-d2-fast": 3.346149575675439,
         "gbm-d3-reg": 3.3875963272475373
       },
+      "tstats": {
+        "gbm-d3": 0.0,
+        "gbm-d3-recent": 1.456446914603447,
+        "gbm-d4-slow": 0.7677421125945014,
+        "gbm-d2-fast": 0.8926628605561501,
+        "gbm-d3-reg": -0.7049506258505209
+      },
       "metric": "MAE",
       "tested_on": 2026,
-      "since": "2026-11-18",
-      "replaced": "gbm-d3"
+      "since": "2026-11-18"
     },
     "RB|receptions": {
-      "name": "gbm-d2-fast",
-      "params": {
-        "max_depth": 2,
-        "learning_rate": 0.08,
-        "max_iter": 300,
-        "min_samples_leaf": 20
-      },
-      "decay": 0.85,
-      "score": 1.056749755806902,
+      "name": "gbm-d3",
+      "params": {},
+      "decay": 1.0,
+      "score": 1.0732915254706754,
       "scores": {
         "gbm-d3": 1.0732915254706754,
         "gbm-d3-recent": 1.0713340928312882,
@@ -205,48 +242,62 @@
         "gbm-d2-fast": 1.056749755806902,
         "gbm-d3-reg": 1.0580634432251939
       },
+      "tstats": {
+        "gbm-d3": 0.0,
+        "gbm-d3-recent": 0.19151981589142428,
+        "gbm-d4-slow": -1.0715569022582132,
+        "gbm-d2-fast": 1.9903719185135733,
+        "gbm-d3-reg": 1.598991997546404
+      },
       "metric": "MAE",
       "tested_on": 2026,
-      "since": "2026-11-18",
-      "replaced": "gbm-d3"
+      "since": "2026-11-18"
     },
     "RB|receiving_yards": {
       "name": "gbm-d3",
       "params": {},
       "decay": 1.0,
-      "score": 10.335661831850034,
+      "score": 10.335659777773202,
       "scores": {
-        "gbm-d3": 10.335661831850034,
+        "gbm-d3": 10.335659777773202,
         "gbm-d3-recent": 10.276680076878801,
         "gbm-d4-slow": 10.390360453395932,
         "gbm-d2-fast": 10.335839747859858,
         "gbm-d3-reg": 10.34129322704466
+      },
+      "tstats": {
+        "gbm-d3": 0.0,
+        "gbm-d3-recent": 0.5689331234108469,
+        "gbm-d4-slow": -0.9508784534040472,
+        "gbm-d2-fast": -0.0021347905057339167,
+        "gbm-d3-reg": -0.05757848119700979
       },
       "metric": "MAE",
       "tested_on": 2026,
       "since": "2026-11-18"
     },
     "RB|rush_rec_yards": {
-      "name": "gbm-d2-fast",
-      "params": {
-        "max_depth": 2,
-        "learning_rate": 0.08,
-        "max_iter": 300,
-        "min_samples_leaf": 20
-      },
-      "decay": 0.85,
-      "score": 22.306490455343702,
+      "name": "gbm-d3",
+      "params": {},
+      "decay": 1.0,
+      "score": 22.6861361073305,
       "scores": {
         "gbm-d3": 22.6861361073305,
-        "gbm-d3-recent": 22.66342313605336,
+        "gbm-d3-recent": 22.628660546186765,
         "gbm-d4-slow": 22.6188647951584,
         "gbm-d2-fast": 22.306490455343702,
         "gbm-d3-reg": 22.382084916244466
       },
+      "tstats": {
+        "gbm-d3": 0.0,
+        "gbm-d3-recent": 0.22265560019450886,
+        "gbm-d4-slow": 0.49610024146761295,
+        "gbm-d2-fast": 1.8975152166340727,
+        "gbm-d3-reg": 1.4331593023898292
+      },
       "metric": "MAE",
       "tested_on": 2026,
-      "since": "2026-11-18",
-      "replaced": "gbm-d3"
+      "since": "2026-11-18"
     },
     "RB|fantasy_pp": {
       "name": "gbm-d3",
@@ -260,26 +311,16 @@
         "gbm-d2-fast": 4.411710317809785,
         "gbm-d3-reg": 4.397828223763575
       },
+      "tstats": {
+        "gbm-d3": 0.0,
+        "gbm-d3-recent": 0.7428657155127177,
+        "gbm-d4-slow": 0.673866762755563,
+        "gbm-d2-fast": 0.4351302201071144,
+        "gbm-d3-reg": 0.6844947290388278
+      },
       "metric": "MAE",
       "tested_on": 2026,
       "since": "2026-11-18"
-    },
-    "RB|anytime_td": {
-      "name": "gbm-d3-recent",
-      "params": {},
-      "decay": 0.7,
-      "score": 0.45975493860640226,
-      "scores": {
-        "gbm-d3": 0.46656935570027613,
-        "gbm-d3-recent": 0.45975493860640226,
-        "gbm-d4-slow": 0.47029540923188257,
-        "gbm-d2-fast": 0.4656131952701194,
-        "gbm-d3-reg": 0.4696310477726157
-      },
-      "metric": "log loss",
-      "tested_on": 2026,
-      "since": "2026-11-18",
-      "replaced": "gbm-d3"
     },
     "WR/TE|receptions": {
       "name": "gbm-d3",
@@ -293,6 +334,13 @@
         "gbm-d2-fast": 1.306749329065048,
         "gbm-d3-reg": 1.3108591221047146
       },
+      "tstats": {
+        "gbm-d3": 0.0,
+        "gbm-d3-recent": 0.006350589018810761,
+        "gbm-d4-slow": 0.49459282579691627,
+        "gbm-d2-fast": 0.3200519179827527,
+        "gbm-d3-reg": -0.47476658803477456
+      },
       "metric": "MAE",
       "tested_on": 2026,
       "since": "2026-11-18"
@@ -301,13 +349,20 @@
       "name": "gbm-d3",
       "params": {},
       "decay": 1.0,
-      "score": 18.82898592586841,
+      "score": 18.874484894989667,
       "scores": {
-        "gbm-d3": 18.82898592586841,
+        "gbm-d3": 18.874484894989667,
         "gbm-d3-recent": 18.700510277809627,
         "gbm-d4-slow": 19.015250343114417,
         "gbm-d2-fast": 18.83531013477413,
         "gbm-d3-reg": 18.848527888593676
+      },
+      "tstats": {
+        "gbm-d3": 0.0,
+        "gbm-d3-recent": 1.820442012620548,
+        "gbm-d4-slow": -3.2974254251984427,
+        "gbm-d2-fast": 0.5469692907915156,
+        "gbm-d3-reg": 0.3244276708753139
       },
       "metric": "MAE",
       "tested_on": 2026,
@@ -321,9 +376,16 @@
       "scores": {
         "gbm-d3": 1.7253388596044472,
         "gbm-d3-recent": 1.7235169422682344,
-        "gbm-d4-slow": 1.7273419310804168,
+        "gbm-d4-slow": 1.7252221040515168,
         "gbm-d2-fast": 1.7319752258573502,
         "gbm-d3-reg": 1.7297399415811165
+      },
+      "tstats": {
+        "gbm-d3": 0.0,
+        "gbm-d3-recent": 0.2271964800945741,
+        "gbm-d4-slow": 0.032270623579801073,
+        "gbm-d2-fast": -0.9924213304701595,
+        "gbm-d3-reg": -0.5293047055192422
       },
       "metric": "MAE",
       "tested_on": 2026,
@@ -333,13 +395,20 @@
       "name": "gbm-d3",
       "params": {},
       "decay": 1.0,
-      "score": 19.0644279792196,
+      "score": 19.096600782647755,
       "scores": {
-        "gbm-d3": 19.0644279792196,
+        "gbm-d3": 19.096600782647755,
         "gbm-d3-recent": 18.923817057835805,
-        "gbm-d4-slow": 19.214139267671452,
+        "gbm-d4-slow": 19.214145675147723,
         "gbm-d2-fast": 19.042299215636017,
         "gbm-d3-reg": 19.06708711847699
+      },
+      "tstats": {
+        "gbm-d3": 0.0,
+        "gbm-d3-recent": 1.8197888402907723,
+        "gbm-d4-slow": -2.8951844134521716,
+        "gbm-d2-fast": 0.7570619689918988,
+        "gbm-d3-reg": 0.3640956541137385
       },
       "metric": "MAE",
       "tested_on": 2026,
@@ -357,24 +426,14 @@
         "gbm-d2-fast": 4.141843656815324,
         "gbm-d3-reg": 4.156863291194628
       },
-      "metric": "MAE",
-      "tested_on": 2026,
-      "since": "2026-11-18",
-      "replaced": "gbm-d3"
-    },
-    "WR/TE|anytime_td": {
-      "name": "gbm-d3",
-      "params": {},
-      "decay": 1.0,
-      "score": 0.41772462318488324,
-      "scores": {
-        "gbm-d3": 0.41772462318488324,
-        "gbm-d3-recent": 0.42440160774077673,
-        "gbm-d4-slow": 0.4178971940104959,
-        "gbm-d2-fast": 0.421115797515906,
-        "gbm-d3-reg": 0.42398265172574684
+      "tstats": {
+        "gbm-d3": 0.0,
+        "gbm-d3-recent": 2.47649546556563,
+        "gbm-d4-slow": -2.7164589275673023,
+        "gbm-d2-fast": 1.9258274075717228,
+        "gbm-d3-reg": 0.8292748365668051
       },
-      "metric": "log loss",
+      "metric": "MAE",
       "tested_on": 2026,
       "since": "2026-11-18"
     }
@@ -388,7 +447,7 @@
       "shift_eff": -0.008191129489827078,
       "spread_eff": 1.0012174516938743,
       "validation_weeks": 8,
-      "validation_gain": -0.0013480372968197193,
+      "validation_gain": -0.0013480372968197188,
       "active": false
     },
     "QB|Interceptions": {
@@ -430,7 +489,7 @@
       "ratio": 0.9462776385622163,
       "ratio_eff": 0.9821523373520551,
       "validation_weeks": 8,
-      "validation_gain": -0.0008465844148687544,
+      "validation_gain": -0.0008465844148687518,
       "active": false
     },
     "QB|Pass Yards": {
@@ -483,7 +542,7 @@
       "shift_eff": 0.03761987787775101,
       "spread_eff": 0.9867285752751671,
       "validation_weeks": 8,
-      "validation_gain": -0.00025590886415516735,
+      "validation_gain": -0.00025590886415516724,
       "active": false
     },
     "RB|Receiving Yards": {
@@ -514,7 +573,7 @@
       "shift_eff": 0.036713440682463246,
       "spread_eff": 1.0178459998600948,
       "validation_weeks": 8,
-      "validation_gain": 0.0030460433659112718,
+      "validation_gain": 0.003046043365911271,
       "active": true
     },
     "RB|Rush Yards": {
@@ -545,7 +604,7 @@
       "shift_eff": 0.04659428523515171,
       "spread_eff": 0.9968699772375068,
       "validation_weeks": 8,
-      "validation_gain": 0.0012328686395935073,
+      "validation_gain": 0.0012328686395935064,
       "active": true
     },
     "WR/TE|Fantasy Score": {
@@ -556,7 +615,7 @@
       "shift_eff": -0.0013969529085376647,
       "spread_eff": 0.981736020614846,
       "validation_weeks": 8,
-      "validation_gain": -0.0007865449973561923,
+      "validation_gain": -0.0007865449973561922,
       "active": false
     },
     "WR/TE|Receiving Yards": {
@@ -578,7 +637,7 @@
       "shift_eff": 0.010703955628010239,
       "spread_eff": 0.9943201925323646,
       "validation_weeks": 8,
-      "validation_gain": -0.0004227027118176511,
+      "validation_gain": -0.0004227027118176513,
       "active": false
     },
     "WR/TE|Rush+Rec TDs": {
@@ -623,7 +682,7 @@
     "log": [],
     "last_update": "2026-11-18T18:12:36.663588+00:00"
   },
-  "last_retune": "2026-11-18T18:11:04.342141+00:00",
+  "last_retune": "2026-11-18T18:41:46.676246+00:00",
   "model_changes": [
     {
       "date": "2026-11-18",
@@ -652,6 +711,22 @@
     {
       "date": "2026-11-18",
       "change": "WR/TE|fantasy_pp: gbm-d3 -> gbm-d3-recent (4.171 -> 4.121)"
+    },
+    {
+      "date": "2026-11-18",
+      "change": "QB|rushing_yards: gbm-d4-slow -> gbm-d3 (MAE 11.414 -> 11.555, t=0.0 vs default)"
+    },
+    {
+      "date": "2026-11-18",
+      "change": "RB|carries: gbm-d3-recent -> gbm-d3 (MAE 3.327 -> 3.370, t=0.0 vs default)"
+    },
+    {
+      "date": "2026-11-18",
+      "change": "RB|receptions: gbm-d2-fast -> gbm-d3 (MAE 1.057 -> 1.073, t=0.0 vs default)"
+    },
+    {
+      "date": "2026-11-18",
+      "change": "RB|rush_rec_yards: gbm-d2-fast -> gbm-d3 (MAE 22.306 -> 22.686, t=0.0 vs default)"
     }
   ],
   "backfilled_season": 2026
