@@ -29,7 +29,8 @@ from datetime import datetime, timedelta, timezone
 import numpy as np
 import pandas as pd
 
-from config import (CURRENT_SEASON, MAX_OPEN_EXPOSURE, MEMORY, OUTPUT, PICKER_BANKROLL, PP_FLEX, PP_POWER,
+from config import (CURRENT_SEASON, MAX_OPEN_EXPOSURE, MEMORY, OUTPUT, PICKER_BANKROLL, PP_FLEX, PP_POWER, UD_INSURED,
+                    UD_STANDARD,
                     PRIZEPICKS_BREAKEVEN, PROCESSED, RAW, RISK_GREEN_MIN, RISK_YELLOW_MIN, STAKE_PCT, STAT_COLUMNS)
 
 LATEST = MEMORY / "latest"
@@ -43,7 +44,13 @@ MAX_SLIPS = 6        # per slate, like a disciplined user
 LEG_REUSE = 2        # a leg can appear in at most two slips
 MAX_SHARED_LEGS = 1  # two slips may share at most one leg, so they are different bets
 TIER_QUOTA = {"Green": 3, "Yellow": 2, "Red": 1}
-PLATFORMS = ("PrizePicks", "Polymarket")
+PLATFORMS = ("PrizePicks", "Underdog", "Polymarket")
+# Pick'em platforms: payout tables for an all-must-hit slip ("Power" on PrizePicks, "Standard" on
+# Underdog) and a partial-payout slip ("Flex" on PrizePicks, "Insured" on Underdog).
+PICKEM = {"PrizePicks": {"Power": PP_POWER, "Flex": PP_FLEX, "names": {"Power": "Power", "Flex": "Flex"}},
+          "Underdog": {"Power": UD_STANDARD, "Flex": UD_INSURED, "names": {"Power": "Standard", "Flex": "Insured"}}}
+COST = {"PrizePicks": "pp_stake", "Underdog": "ud_stake", "Polymarket": "pm_cost"}
+PAYOUT = {"PrizePicks": "pp_payout", "Underdog": "ud_payout", "Polymarket": "pm_payout"}
 INBOX_COLS = ["Player", "Stat", "Line", "Notes"]
 
 
@@ -145,9 +152,10 @@ def hits_distribution(ps):
     return dist
 
 
-def slip_math(ps, mode):
+def slip_math(ps, mode, platform="PrizePicks"):
     n, k = len(ps), hits_distribution(ps)
-    table = {n: PP_POWER[n]} if mode == "Power" else PP_FLEX[n]
+    tables = PICKEM[platform]
+    table = {n: tables["Power"][n]} if mode == "Power" else tables["Flex"].get(n, {})
     ev = sum(k[h] * m for h, m in table.items())
     p_profit = sum(k[h] for h, m in table.items() if m > 1)
     return ev, p_profit, k[n]
@@ -195,8 +203,9 @@ def build_slips(legs: pd.DataFrame) -> pd.DataFrame:
         lg = pool.iloc[list(combo)]
         key = "|".join(sorted(f"{r.game_id}:{r.player_id}:{r.stat}:{r.line}:{r.pick}" for r in lg.itertuples())) + mode
         source = "Your board" if (lg.source == "Your board").all() else "Reference lines"
+        ud_ev, ud_profit, _ = slip_math(lg.p.values, mode, "Underdog")
         rows.append({"slip_id": hashlib.sha1(key.encode()).hexdigest()[:10], "mode": mode, "n": len(lg), "risk": tier,
-                     "line_source": source,
+                     "line_source": source, "ud_ev": round(ud_ev, 4), "ud_p_profit": round(ud_profit, 4),
                      "ev": round(ev, 4), "p_profit": round(p_profit, 4), "p_all": round(p_all, 4),
                      "earliest_kickoff": str(min(lg.kickoff.astype(str))),
                      "legs": lg.to_json(orient="records")})
@@ -211,8 +220,7 @@ def balance(ledger, platform):
 def open_exposure(slips, platform):
     if slips.empty:
         return 0.0
-    col = "pp_stake" if platform == "PrizePicks" else "pm_cost"
-    return float(slips[slips.status == "placed"][col].sum())
+    return float(slips[slips.status == "placed"][COST[platform]].fillna(0).sum())
 
 
 def pm_basket(legs, stake):
@@ -249,13 +257,20 @@ def leg_results(legs, games, pg):
     return out
 
 
-def pp_payout(results, mode, stake):
+def pickem_payout(results, mode, stake, platform="PrizePicks"):
+    """Pick'em payout. A leg whose player doesn't play (or pushes) is removed and the slip pays at
+    the smaller size, as both PrizePicks and Underdog do; under two live picks it is refunded."""
     live = [r for r in results if r != "VOID"]
     n, hits = len(live), sum(r == "HIT" for r in live)
-    if n < 2:
-        return stake  # refunded
-    table = PP_FLEX.get(n) if mode == "Flex" and n >= 3 else {n: PP_POWER[n]}
-    return stake * table.get(hits, 0.0)
+    if n < 2 or not stake:
+        return stake or 0.0
+    t = PICKEM[platform]
+    table = t["Flex"].get(n) if mode == "Flex" and n >= 3 else {n: t["Power"][n]}
+    return stake * (table or {n: t["Power"][n]}).get(hits, 0.0)
+
+
+def pp_payout(results, mode, stake):
+    return pickem_payout(results, mode, stake, "PrizePicks")
 
 
 def settle(slips, ledger, stamp):
@@ -269,15 +284,19 @@ def settle(slips, ledger, stamp):
         if res is None:
             continue
         pay = pp_payout(res, s["mode"], s.pp_stake)
-        ledger = ledger_add(ledger, stamp, "PrizePicks", s.slip_id, "payout", pay, f"{sum(r == 'HIT' for r in res)}/{len(res)} hit")
+        hits = f"{sum(r == 'HIT' for r in res)}/{len(res)} hit"
+        ledger = ledger_add(ledger, stamp, "PrizePicks", s.slip_id, "payout", pay, hits)
+        ud_pay = pickem_payout(res, s["mode"], float(np.nan_to_num(s.get("ud_stake", 0.0))), "Underdog")
+        if np.nan_to_num(s.get("ud_stake", 0.0)) > 0:
+            ledger = ledger_add(ledger, stamp, "Underdog", s.slip_id, "payout", ud_pay, hits)
         pm_pay = 0.0
         for b in json.loads(s.pm_basket or "[]"):
             r = leg_results([{**b, "stat": b["stat"]}], games, pg)[0]
             pm_pay += b["cost"] if r == "VOID" else (b["contracts"] if r == "HIT" else 0.0)
         if s.pm_cost > 0:
             ledger = ledger_add(ledger, stamp, "Polymarket", s.slip_id, "payout", pm_pay)
-        slips.loc[i, ["status", "leg_results", "pp_payout", "pm_payout", "settled_at"]] = [
-            "settled", ",".join(res), round(pay, 2), round(pm_pay, 2), stamp]
+        slips.loc[i, ["status", "leg_results", "pp_payout", "ud_payout", "pm_payout", "settled_at"]] = [
+            "settled", ",".join(res), round(pay, 2), round(ud_pay, 2), round(pm_pay, 2), stamp]
     return slips, ledger
 
 
@@ -297,9 +316,12 @@ def run(inbox: pd.DataFrame | None = None):
     ledger = load_csv(LEDGER_FILE, LEDGER_COLS)
     for c, d in [("slip_id", ""), ("mode", ""), ("n", 0), ("risk", ""), ("ev", np.nan), ("p_profit", np.nan),
                  ("p_all", np.nan), ("earliest_kickoff", ""), ("line_source", ""), ("legs", "[]"), ("status", ""), ("pm_basket", "[]"), ("pp_stake", 0.0), ("pm_cost", 0.0), ("placed_at", ""),
+                 ("ud_stake", 0.0), ("ud_payout", np.nan), ("ud_ev", np.nan), ("ud_p_profit", np.nan),
                  ("pm_coverage", ""), ("leg_results", ""), ("pp_payout", np.nan), ("pm_payout", np.nan), ("settled_at", "")]:
         if c not in slips:
             slips[c] = d
+        elif isinstance(d, str):
+            slips[c] = slips[c].astype(object).where(slips[c].notna(), d)  # all-blank columns reload as numbers
 
     # 1. Settle finished slips.
     slips, ledger = settle(slips, ledger, stamp)
@@ -333,9 +355,18 @@ def run(inbox: pd.DataFrame | None = None):
         pm_bal = balance(ledger, "Polymarket")
         if cost > 0 and (open_exposure(slips, "Polymarket") + cost > MAX_OPEN_EXPOSURE * pm_bal or cost > pm_bal):
             basket, cost = [], 0.0
-        slips.loc[i, ["status", "placed_at", "pp_stake", "pm_cost", "pm_basket", "pm_coverage"]] = [
-            "placed", stamp, stake, cost, json.dumps(basket), f"{len(basket)}/{len(legs_i)} legs"]
+        # Underdog: same slip, its own account, played only if its payouts make it positive-EV.
+        ud_bal = balance(ledger, "Underdog")
+        ud_stake = max(1.0, round(STAKE_PCT[s.risk] * ud_bal))
+        if not (s.ud_ev > 1.0 and open_exposure(slips, "Underdog") + ud_stake <= MAX_OPEN_EXPOSURE * ud_bal
+                and ud_stake <= ud_bal):
+            ud_stake = 0.0
+        slips.loc[i, ["status", "placed_at", "pp_stake", "ud_stake", "pm_cost", "pm_basket", "pm_coverage"]] = [
+            "placed", stamp, stake, ud_stake, cost, json.dumps(basket), f"{len(basket)}/{len(legs_i)} legs"]
         ledger = ledger_add(ledger, stamp, "PrizePicks", s.slip_id, "stake", -stake, f"{s.risk} {s['mode']} {s.n}-pick")
+        if ud_stake > 0:
+            ud_name = PICKEM["Underdog"]["names"][s["mode"]]
+            ledger = ledger_add(ledger, stamp, "Underdog", s.slip_id, "stake", -ud_stake, f"{s.risk} {ud_name} {s.n}-pick")
         if cost > 0:
             ledger = ledger_add(ledger, stamp, "Polymarket", s.slip_id, "stake", -cost, f"{len(basket)} contracts")
 
@@ -344,7 +375,7 @@ def run(inbox: pd.DataFrame | None = None):
     legs.to_csv(OUTPUT / "picker_legs.csv", index=False)
     print(f"Picker: {len(legs)} legs scored, {int((slips.status == 'proposed').sum())} proposed, "
           f"{int((slips.status == 'placed').sum())} placed, {int((slips.status == 'settled').sum())} settled; "
-          f"PrizePicks ${balance(ledger, 'PrizePicks'):.2f}, Polymarket ${balance(ledger, 'Polymarket'):.2f}")
+          + ", ".join(f"{p} ${balance(ledger, p):.2f}" for p in PLATFORMS))
     return slips, ledger, legs
 
 
@@ -362,89 +393,95 @@ def slips_tab(slips) -> pd.DataFrame:
     s = s.assign(_o=s.status.map(order).fillna(3)).sort_values(["_o", "earliest_kickoff", "ev"],
                                                                 ascending=[True, True, False])
     legs = [json.loads(x) for x in s.legs]
-    max_pay = [st * (PP_POWER[n] if m == "Power" else PP_FLEX[n][n]) for st, n, m in zip(s.pp_stake, s.n, s["mode"])]
+    def max_pay(stakes, platform):
+        t = PICKEM[platform]
+        return np.round([np.nan_to_num(st) * (t["Power"][n] if m == "Power" else t["Flex"].get(n, {}).get(n, 0))
+                         for st, n, m in zip(stakes, s.n.astype(int), s["mode"])], 2)
+    col = lambda c, d=np.nan: s[c] if c in s else pd.Series(d, index=s.index)  # noqa: E731
     return pd.DataFrame({
-        "Status": s.status.str.title(), "Risk": s.risk, "Lines": s.line_source, "Type": s["mode"] + " " + s.n.astype(int).astype(str) + "-pick",
+        "Status": s.status.str.title(), "Risk": s.risk, "Lines": s.line_source,
+        "Type": s["mode"] + " " + s.n.astype(int).astype(str) + "-pick",
         "Legs": [leg_text(l) for l in legs], "Chance All Hit %": (100 * s.p_all).round(1),
         "Chance of Profit %": (100 * s.p_profit).round(1), "Expected Return per $1": s.ev.round(2),
         "First Kickoff (ET)": s.earliest_kickoff.astype(str).str[:16],
-        "PrizePicks Stake $": s.pp_stake.round(2), "PrizePicks Max Payout $": np.round(max_pay, 2),
-        "PrizePicks Payout $": s.get("pp_payout", pd.Series(np.nan, index=s.index)),
-        "Polymarket Legs Available": s.get("pm_coverage", pd.Series("", index=s.index)).fillna(""),
-        "Polymarket Cost $": s.pm_cost.round(2),
-        "Polymarket Payout $": s.get("pm_payout", pd.Series(np.nan, index=s.index)),
-        "Leg Results": s.get("leg_results", pd.Series("", index=s.index)).fillna(""),
-        "Placed (UTC)": s.get("placed_at", pd.Series("", index=s.index)).fillna(""),
+        "PrizePicks Stake $": s.pp_stake.round(2), "PrizePicks Max Payout $": max_pay(s.pp_stake, "PrizePicks"),
+        "PrizePicks Payout $": col("pp_payout"),
+        "Underdog Type": s["mode"].map(PICKEM["Underdog"]["names"]),
+        "Underdog Return per $1": col("ud_ev").round(2), "Underdog Chance of Profit %": (100 * col("ud_p_profit")).round(1),
+        "Underdog Stake $": col("ud_stake", 0.0).round(2), "Underdog Max Payout $": max_pay(col("ud_stake", 0.0), "Underdog"),
+        "Underdog Payout $": col("ud_payout"),
+        "Polymarket Legs Available": col("pm_coverage", "").fillna(""),
+        "Polymarket Cost $": s.pm_cost.round(2), "Polymarket Payout $": col("pm_payout"),
+        "Leg Results": col("leg_results", "").fillna(""), "Placed (UTC)": col("placed_at", "").fillna(""),
     })
 
 
 def account_tab(slips, ledger) -> pd.DataFrame:
+    """One column per platform: balance, results, losses, results by risk and line source, ledger."""
     rows = []
 
-    def add(section, item, pp, pm, detail=""):
-        rows.append([section, item, pp, pm, detail])
+    def add(section, item, values, detail=""):
+        rows.append([section, item, *values, detail])
 
     stats = {}
     for plat in PLATFORMS:
         led = ledger[ledger.platform == plat] if len(ledger) else ledger
         bal = PICKER_BANKROLL + (led.amount.cumsum() if len(led) else pd.Series(dtype=float))
+        cost_c, pay_c = COST[plat], PAYOUT[plat]
+        done = (slips[(slips.status == "settled") & (slips[cost_c].fillna(0) > 0)]
+                if len(slips) and cost_c in slips else slips.iloc[0:0])
+        net = (done[pay_c].astype(float) - done[cost_c].astype(float)) if len(done) else pd.Series(dtype=float)
+        path = np.r_[PICKER_BANKROLL, bal.values] if len(bal) else np.array([PICKER_BANKROLL])
         staked = -led[led.kind == "stake"].amount.sum() if len(led) else 0.0
-        returned = led[led.kind == "payout"].amount.sum() if len(led) else 0.0
-        col_cost = "pp_stake" if plat == "PrizePicks" else "pm_cost"
-        col_pay = "pp_payout" if plat == "PrizePicks" else "pm_payout"
-        done = slips[(slips.status == "settled") & (slips[col_cost] > 0)] if len(slips) else slips
-        net = done[col_pay].astype(float) - done[col_cost].astype(float) if len(done) else pd.Series(dtype=float)
-        peak = np.maximum.accumulate(np.r_[PICKER_BANKROLL, bal.values]) if len(bal) else np.array([PICKER_BANKROLL])
+        open_ = open_exposure(slips, plat) if len(slips) and cost_c in slips else 0.0
         stats[plat] = {
-            "balance": PICKER_BANKROLL + (led.amount.sum() if len(led) else 0.0),
-            "staked": staked, "returned": returned, "open": open_exposure(slips, plat) if len(slips) else 0.0,
-            "settled": len(done), "winners": int((net > 0).sum()),
+            "balance": PICKER_BANKROLL + (led.amount.sum() if len(led) else 0.0), "staked": staked,
+            "returned": led[led.kind == "payout"].amount.sum() if len(led) else 0.0, "open": open_,
+            "settled_staked": staked - open_, "settled": len(done), "winners": int((net > 0).sum()),
             "lost": float(-net[net < 0].sum()) if len(net) else 0.0,
             "biggest_loss": float(-net.min()) if len(net) and net.min() < 0 else 0.0,
-            "drawdown": float((peak - np.r_[PICKER_BANKROLL, bal.values]).max()) if len(bal) else 0.0,
+            "drawdown": float((np.maximum.accumulate(path) - path).max()),
         }
-    pp, pm = stats["PrizePicks"], stats["Polymarket"]
 
-    def both(key, fmt=lambda v: round(v, 2)):
-        return fmt(pp[key]), fmt(pm[key])
+    def each(key, f=lambda v: round(v, 2)):
+        return [f(stats[p][key]) for p in PLATFORMS]
 
-    add("Account", "Starting balance $", PICKER_BANKROLL, PICKER_BANKROLL, "simulated; set PICKER_BANKROLL ($50-$100)")
-    add("Account", "Current balance $", *both("balance"))
-    add("Account", "Net profit / loss $", round(pp["balance"] - PICKER_BANKROLL, 2), round(pm["balance"] - PICKER_BANKROLL, 2))
-    add("Account", "Money at risk now $", *both("open"), f"cap: {MAX_OPEN_EXPOSURE:.0%} of balance")
-    add("Results", "Total staked $", *both("staked"))
-    add("Results", "Total returned $", *both("returned"))
-    add("Results", "ROI on settled slips", *(round((s["returned"] - (s["staked"] - s["open"])) / (s["staked"] - s["open"]), 3)
-                                             if s["staked"] - s["open"] > 0 else None for s in (pp, pm)),
+    add("Account", "Starting balance $", [PICKER_BANKROLL] * len(PLATFORMS), "simulated; set PICKER_BANKROLL ($50-$100)")
+    add("Account", "Current balance $", each("balance"))
+    add("Account", "Net profit / loss $", [round(stats[p]["balance"] - PICKER_BANKROLL, 2) for p in PLATFORMS])
+    add("Account", "Money at risk now $", each("open"), f"cap: {MAX_OPEN_EXPOSURE:.0%} of balance")
+    add("Results", "Total staked $", each("staked"))
+    add("Results", "Total returned $", each("returned"))
+    add("Results", "ROI on settled slips", [round((stats[p]["returned"] - stats[p]["settled_staked"]) / stats[p]["settled_staked"], 3)
+                                            if stats[p]["settled_staked"] > 0 else None for p in PLATFORMS],
         "profit divided by money staked on settled slips")
-    add("Results", "Settled slips", *both("settled", int))
-    add("Results", "Winning slips", *both("winners", int))
-    add("Losses", "Total lost on losing slips $", *both("lost"))
-    add("Losses", "Biggest single loss $", *both("biggest_loss"))
-    add("Losses", "Largest drop from a peak $", *both("drawdown"), "worst peak-to-trough fall in the balance")
+    add("Results", "Settled slips", each("settled", int))
+    add("Results", "Winning slips", each("winners", int))
+    add("Losses", "Total lost on losing slips $", each("lost"))
+    add("Losses", "Biggest single loss $", each("biggest_loss"))
+    add("Losses", "Largest drop from a peak $", each("drawdown"), "worst peak-to-trough fall in the balance")
     if len(slips):
         done = slips[slips.status == "settled"]
-        for tier in ("Green", "Yellow", "Red"):
-            d = done[done.risk == tier]
-            if len(d):
-                add("By risk", f"{tier} slips: won / settled", f"{int((d.pp_payout > d.pp_stake).sum())} / {len(d)}",
-                    f"{int((d.pm_payout > d.pm_cost).sum())} / {int((d.pm_cost > 0).sum())}",
-                    f"PrizePicks net ${(d.pp_payout - d.pp_stake).sum():.2f}; Polymarket net ${(d.pm_payout - d.pm_cost).sum():.2f}")
-        for src in ("Your board", "Reference lines"):
-            d = done[done.line_source == src]
-            if len(d):
-                add("By line source", f"{src}: won / settled", f"{int((d.pp_payout > d.pp_stake).sum())} / {len(d)}",
-                    f"{int((d.pm_payout > d.pm_cost).sum())} / {int((d.pm_cost > 0).sum())}",
-                    f"PrizePicks net ${(d.pp_payout - d.pp_stake).sum():.2f}; Polymarket net ${(d.pm_payout - d.pm_cost).sum():.2f}"
-                    + ("" if src == "Your board" else " (practice: reference lines flatter results)"))
+        for label, groups in (("By risk", [(t, done.risk == t) for t in ("Green", "Yellow", "Red")]),
+                              ("By line source", [(src, done.line_source == src) for src in ("Your board", "Reference lines")])):
+            for name, mask in groups:
+                d = done[mask]
+                if not len(d):
+                    continue
+                vals, nets = [], []
+                for p in PLATFORMS:
+                    played = d[d[COST[p]].fillna(0) > 0] if COST[p] in d else d.iloc[0:0]
+                    vals.append(f"{int((played[PAYOUT[p]] > played[COST[p]]).sum())} / {len(played)}")
+                    nets.append(f"{p} ${(played[PAYOUT[p]] - played[COST[p]]).sum():.2f}")
+                note = "" if name != "Reference lines" else " (practice: reference lines flatter results)"
+                add(label, f"{name}: won / played", vals, "net: " + "; ".join(nets) + note)
     if len(ledger):
         led = ledger.copy()
         led["balance"] = led.groupby("platform").amount.cumsum() + PICKER_BANKROLL
         for r in led.tail(60).itertuples():
-            add("Ledger", r.time, r.amount if r.platform == "PrizePicks" else None,
-                r.amount if r.platform == "Polymarket" else None,
+            add("Ledger", r.time, [r.amount if r.platform == p else None for p in PLATFORMS],
                 f"{r.platform} {r.kind} · slip {r.slip_id} · {r.note} · balance ${r.balance:.2f}")
-    return pd.DataFrame(rows, columns=["Section", "Item", "PrizePicks", "Polymarket", "Detail"])
+    return pd.DataFrame(rows, columns=["Section", "Item", *PLATFORMS, "Detail"])
 
 
 def legs_tab(legs) -> pd.DataFrame:
@@ -489,17 +526,10 @@ def publish(slips, ledger, legs):
                         "showCustomUi": True, "strict": False}}},
                     {"updateSheetProperties": {"properties": {"sheetId": iid, "gridProperties": {"frozenRowCount": 1}},
                                                "fields": "gridProperties.frozenRowCount"}}]
-        if SLIPS_TAB in new_tabs:
-            sid = existing[SLIPS_TAB].id
-            for word, rgb in [("Green", (0.72, 0.88, 0.74)), ("Yellow", (1.0, 0.92, 0.6)), ("Red", (0.96, 0.7, 0.7))]:
-                req.append({"addConditionalFormatRule": {"rule": {"ranges": [P.grid(sid, 1, 1000, 1, 2)], "booleanRule": {
-                    "condition": {"type": "TEXT_EQ", "values": [{"userEnteredValue": word}]},
-                    "format": {"backgroundColor": dict(zip(("red", "green", "blue"), rgb)), "textFormat": {"bold": True}}}},
-                    "index": 0}})
         if req:
             sh.batch_update({"requests": req})
     sh.values_batch_clear(body={"ranges": [f"'{n}'" for n in tabs]})
-    req = []
+    req = drop_table_and_rules(sh, existing[SLIPS_TAB].id)
     for name, df in tabs.items():
         ws = existing[name]
         rows, cols = len(df) + 1, max(len(df.columns), 1)
@@ -507,6 +537,9 @@ def publish(slips, ledger, legs):
                     "rowCount": max(rows + 1, 50), "columnCount": max(cols, 10), "frozenRowCount": 1}},
                     "fields": "gridProperties.rowCount,gridProperties.columnCount,gridProperties.frozenRowCount"}},
                 {"repeatCell": {"range": P.grid(ws.id, 0, 1, 0, cols), "cell": {"userEnteredFormat": P.HEADER_FMT},
+                                "fields": "userEnteredFormat.textFormat,userEnteredFormat.backgroundColor"}}
+                if name != SLIPS_TAB else
+                {"repeatCell": {"range": P.grid(ws.id, 0, 1, 0, max(cols, 10)), "cell": {"userEnteredFormat": {}},
                                 "fields": "userEnteredFormat.textFormat,userEnteredFormat.backgroundColor"}},
                 # Reset number formats so a column that used to hold dates doesn't show numbers as dates.
                 {"repeatCell": {"range": P.grid(ws.id, 1, max(rows + 1, 50), 0, max(cols, 10)),
@@ -514,7 +547,58 @@ def publish(slips, ledger, legs):
     sh.batch_update({"requests": req})
     sh.values_batch_update(body={"valueInputOption": "USER_ENTERED", "data": [
         {"range": f"'{n}'!A1", "values": [list(df.columns)] + P.clean(df)} for n, df in tabs.items()]})
+    slips_df = tabs[SLIPS_TAB]
+    if len(slips_df):
+        sh.batch_update({"requests": slips_table_requests(existing[SLIPS_TAB].id, slips_df)})
     print("Picker: updated Google Sheet tabs", ", ".join(tabs))
+
+
+# Risk colours: a strong colour on the Risk cell, a light tint across the rest of the row.
+RISK_COLORS = {"Green": ((0.72, 0.88, 0.74), (0.91, 0.96, 0.91)),
+               "Yellow": ((1.0, 0.89, 0.5), (1.0, 0.97, 0.85)),
+               "Red": ((0.96, 0.62, 0.62), (0.99, 0.9, 0.9))}
+
+
+def drop_table_and_rules(sh, sheet_id):
+    """Requests that remove the Slips table and its colour rules so they can be rebuilt to fit."""
+    meta = sh.fetch_sheet_metadata({"fields": "sheets(properties.sheetId,tables.tableId,conditionalFormats)"})
+    sheet = next((x for x in meta.get("sheets", []) if x["properties"]["sheetId"] == sheet_id), {})
+    req = [{"deleteTable": {"tableId": t["tableId"]}} for t in sheet.get("tables", [])]
+    req += [{"deleteConditionalFormatRule": {"sheetId": sheet_id, "index": 0}}
+            for _ in sheet.get("conditionalFormats", [])]
+    return req
+
+
+def slips_table_requests(sheet_id, df):
+    """Turn Picker Slips into a Sheets table: Risk is a dropdown column and rows are colour coded."""
+    import publisher as P
+    rgb = lambda c: dict(zip(("red", "green", "blue"), c))  # noqa: E731
+    n_rows, n_cols = len(df) + 1, len(df.columns)
+    risk_col = list(df.columns).index("Risk")
+    letter = chr(ord("A") + risk_col)
+
+    def col_type(name):
+        if name == "Risk":
+            return {"columnType": "DROPDOWN", "dataValidationRule": {"condition": {
+                "type": "ONE_OF_LIST", "values": [{"userEnteredValue": r} for r in RISK_COLORS]}}}
+        if name.endswith("$"):
+            return {"columnType": "CURRENCY"}
+        return {"columnType": "DOUBLE" if pd.api.types.is_numeric_dtype(df[name]) else "TEXT"}
+
+    req = [{"addTable": {"table": {
+        "name": "PickerSlips", "range": P.grid(sheet_id, 0, n_rows, 0, n_cols),
+        "columnProperties": [{"columnIndex": i, "columnName": c, **col_type(c)} for i, c in enumerate(df.columns)]}}}]
+    for risk, (strong, light) in RISK_COLORS.items():
+        req.append({"addConditionalFormatRule": {"index": 0, "rule": {
+            "ranges": [P.grid(sheet_id, 1, n_rows, 0, n_cols)],
+            "booleanRule": {"condition": {"type": "CUSTOM_FORMULA", "values": [{"userEnteredValue": f'=${letter}2="{risk}"'}]},
+                            "format": {"backgroundColor": rgb(light)}}}}})
+    for risk, (strong, light) in RISK_COLORS.items():
+        req.append({"addConditionalFormatRule": {"index": 0, "rule": {
+            "ranges": [P.grid(sheet_id, 1, n_rows, risk_col, risk_col + 1)],
+            "booleanRule": {"condition": {"type": "TEXT_EQ", "values": [{"userEnteredValue": risk}]},
+                            "format": {"backgroundColor": rgb(strong), "textFormat": {"bold": True}}}}}})
+    return req
 
 
 def read_inbox():

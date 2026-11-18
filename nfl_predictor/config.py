@@ -69,3 +69,7 @@ PP_FLEX = {3: {3: 2.25, 2: 1.25}, 4: {4: 5.0, 3: 1.5}, 5: {5: 10.0, 4: 2.0, 3: 0
 RISK_GREEN_MIN, RISK_YELLOW_MIN = 0.45, 0.25
 STAKE_PCT = {"Green": 0.05, "Yellow": 0.03, "Red": 0.015}
 MAX_OPEN_EXPOSURE = 0.25  # never more than 25% of the balance riding at once
+# Underdog Fantasy pick'em multipliers (standard published payouts; Underdog also adjusts some
+# individual picks up or down, which can't be modelled here, so treat results as approximate).
+UD_STANDARD = {2: 3.0, 3: 6.0, 4: 10.0, 5: 20.0, 6: 40.0}
+UD_INSURED = {3: {3: 3.0, 2: 1.0}, 4: {4: 6.0, 3: 1.5}, 5: {5: 10.0, 4: 2.5}, 6: {6: 25.0, 5: 2.6}}
