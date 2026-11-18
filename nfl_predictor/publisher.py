@@ -11,6 +11,7 @@ Prop Checker itself is yours: the bot creates it once and never overwrites it.
 """
 import json
 import os
+import re
 from datetime import datetime, timezone
 
 import numpy as np
@@ -490,11 +491,17 @@ def update_prop_log(existing, checker_entries, players_all, week):
 
 
 # ----------------------------------------------------------- writers
+# Dates/times and win-loss records ("8-1") that Sheets would otherwise convert into date serial numbers.
+ISO_DATE = re.compile(r"^(\d{4}-\d{2}-\d{2}([ T]\d{2}:\d{2}(:\d{2})?)?|\d{1,2}-\d{1,2}(-\d{1,2})?)$")
+
+
 def clean(df) -> list[list]:
     """Plain Python values (no NaN / numpy types) so the Sheets API accepts them."""
     def cell(v):
         if v is None or v is pd.NA or (isinstance(v, float) and not np.isfinite(v)):
             return ""
+        if isinstance(v, str) and ISO_DATE.match(v):
+            return "'" + v  # keep dates and times as text: Sheets would otherwise turn them into serial numbers
         return v.item() if isinstance(v, np.generic) else v
     return [[cell(v) for v in row] for row in df.astype(object).values.tolist()]
 
@@ -635,6 +642,9 @@ def write_gsheet(sh, tabs, checker):
             "fields": "gridProperties.rowCount,gridProperties.columnCount,gridProperties.frozenRowCount"}})
         requests.append({"repeatCell": {"range": grid(ws.id, 0, 1, 0, cols), "cell": {"userEnteredFormat": HEADER_FMT},
                                         "fields": "userEnteredFormat.textFormat,userEnteredFormat.backgroundColor"}})
+        # Reset number formats so a column that used to hold dates doesn't show numbers as dates.
+        requests.append({"repeatCell": {"range": grid(ws.id, 1, rows + 1, 0, cols), "cell": {"userEnteredFormat": {}},
+                                        "fields": "userEnteredFormat.numberFormat"}})
         if len(df) > 1 and name != "Overview":
             requests.append({"setBasicFilter": {"filter": {"range": grid(ws.id, 0, rows, 0, cols)}}})
     if MODELS_TAB in tabs:
