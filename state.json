@@ -1,0 +1,658 @@
+{
+  "registry": {
+    "QB|passing_yards": {
+      "name": "gbm-d3",
+      "params": {},
+      "decay": 1.0,
+      "score": 63.42888103315046,
+      "scores": {
+        "gbm-d3": 63.42888103315046,
+        "gbm-d3-recent": 64.70563766783768,
+        "gbm-d4-slow": 63.55308857524321,
+        "gbm-d2-fast": 64.5981572352424,
+        "gbm-d3-reg": 64.5565052472581
+      },
+      "metric": "MAE",
+      "tested_on": 2026,
+      "since": "2026-11-18"
+    },
+    "QB|passing_tds": {
+      "name": "gbm-d3",
+      "params": {},
+      "decay": 1.0,
+      "score": 0.8540971036600845,
+      "scores": {
+        "gbm-d3": 0.8540971036600845,
+        "gbm-d3-recent": 0.8707710200235543,
+        "gbm-d4-slow": 0.8759155969940401,
+        "gbm-d2-fast": 0.891088302762224,
+        "gbm-d3-reg": 0.8833752648099362
+      },
+      "metric": "MAE",
+      "tested_on": 2026,
+      "since": "2026-11-18"
+    },
+    "QB|attempts": {
+      "name": "gbm-d3",
+      "params": {},
+      "decay": 1.0,
+      "score": 7.4381632890277505,
+      "scores": {
+        "gbm-d3": 7.4381632890277505,
+        "gbm-d3-recent": 7.5860972729973755,
+        "gbm-d4-slow": 7.478276302683909,
+        "gbm-d2-fast": 7.6016885168035975,
+        "gbm-d3-reg": 7.551667945697454
+      },
+      "metric": "MAE",
+      "tested_on": 2026,
+      "since": "2026-11-18"
+    },
+    "QB|completions": {
+      "name": "gbm-d3",
+      "params": {},
+      "decay": 1.0,
+      "score": 5.187745273535149,
+      "scores": {
+        "gbm-d3": 5.187745273535149,
+        "gbm-d3-recent": 5.273621487624212,
+        "gbm-d4-slow": 5.2542705620028585,
+        "gbm-d2-fast": 5.2667979613319655,
+        "gbm-d3-reg": 5.30757235087015
+      },
+      "metric": "MAE",
+      "tested_on": 2026,
+      "since": "2026-11-18"
+    },
+    "QB|passing_interceptions": {
+      "name": "gbm-d3",
+      "params": {},
+      "decay": 1.0,
+      "score": 0.6220491346070134,
+      "scores": {
+        "gbm-d3": 0.6220491346070134,
+        "gbm-d3-recent": 0.6197453594453081,
+        "gbm-d4-slow": 0.6214731989639652,
+        "gbm-d2-fast": 0.6300755374978014,
+        "gbm-d3-reg": 0.6299080250364733
+      },
+      "metric": "MAE",
+      "tested_on": 2026,
+      "since": "2026-11-18"
+    },
+    "QB|rushing_yards": {
+      "name": "gbm-d4-slow",
+      "params": {
+        "max_depth": 4,
+        "learning_rate": 0.03,
+        "max_iter": 500,
+        "min_samples_leaf": 40
+      },
+      "decay": 1.0,
+      "score": 11.413764154095848,
+      "scores": {
+        "gbm-d3": 11.5547027308873,
+        "gbm-d3-recent": 12.175326853109516,
+        "gbm-d4-slow": 11.413764154095848,
+        "gbm-d2-fast": 11.722931534332385,
+        "gbm-d3-reg": 11.57140629693993
+      },
+      "metric": "MAE",
+      "tested_on": 2026,
+      "since": "2026-11-18",
+      "replaced": "gbm-d3"
+    },
+    "QB|pass_rush_yards": {
+      "name": "gbm-d3",
+      "params": {},
+      "decay": 1.0,
+      "score": 66.36557308378826,
+      "scores": {
+        "gbm-d3": 66.36557308378826,
+        "gbm-d3-recent": 67.24069525364841,
+        "gbm-d4-slow": 67.1407125085371,
+        "gbm-d2-fast": 66.99060310777057,
+        "gbm-d3-reg": 67.45735936769398
+      },
+      "metric": "MAE",
+      "tested_on": 2026,
+      "since": "2026-11-18"
+    },
+    "QB|fantasy_pp": {
+      "name": "gbm-d3",
+      "params": {},
+      "decay": 1.0,
+      "score": 6.175023507644906,
+      "scores": {
+        "gbm-d3": 6.175023507644906,
+        "gbm-d3-recent": 6.274809386242274,
+        "gbm-d4-slow": 6.257957592291713,
+        "gbm-d2-fast": 6.324753738434639,
+        "gbm-d3-reg": 6.252220789289677
+      },
+      "metric": "MAE",
+      "tested_on": 2026,
+      "since": "2026-11-18"
+    },
+    "QB|anytime_td": {
+      "name": "gbm-d3-reg",
+      "params": {
+        "max_iter": 400,
+        "min_samples_leaf": 60,
+        "l2_regularization": 5.0
+      },
+      "decay": 0.85,
+      "score": 0.3798412272318579,
+      "scores": {
+        "gbm-d3": 0.3896925278669296,
+        "gbm-d3-recent": 0.3918901752131522,
+        "gbm-d4-slow": 0.3978056560869795,
+        "gbm-d2-fast": 0.4095925251929544,
+        "gbm-d3-reg": 0.3798412272318579
+      },
+      "metric": "log loss",
+      "tested_on": 2026,
+      "since": "2026-11-18",
+      "replaced": "gbm-d3"
+    },
+    "RB|rushing_yards": {
+      "name": "gbm-d3",
+      "params": {},
+      "decay": 1.0,
+      "score": 18.867064275263036,
+      "scores": {
+        "gbm-d3": 18.867064275263036,
+        "gbm-d3-recent": 19.488866275801236,
+        "gbm-d4-slow": 19.017260298669246,
+        "gbm-d2-fast": 18.93723555179784,
+        "gbm-d3-reg": 18.79339461137201
+      },
+      "metric": "MAE",
+      "tested_on": 2026,
+      "since": "2026-11-18"
+    },
+    "RB|carries": {
+      "name": "gbm-d3-recent",
+      "params": {},
+      "decay": 0.7,
+      "score": 3.316979314696762,
+      "scores": {
+        "gbm-d3": 3.36991350658502,
+        "gbm-d3-recent": 3.316979314696762,
+        "gbm-d4-slow": 3.353998818015034,
+        "gbm-d2-fast": 3.346149575675439,
+        "gbm-d3-reg": 3.3875963272475373
+      },
+      "metric": "MAE",
+      "tested_on": 2026,
+      "since": "2026-11-18",
+      "replaced": "gbm-d3"
+    },
+    "RB|receptions": {
+      "name": "gbm-d2-fast",
+      "params": {
+        "max_depth": 2,
+        "learning_rate": 0.08,
+        "max_iter": 300,
+        "min_samples_leaf": 20
+      },
+      "decay": 0.85,
+      "score": 1.056749755806902,
+      "scores": {
+        "gbm-d3": 1.0732915254706754,
+        "gbm-d3-recent": 1.0713340928312882,
+        "gbm-d4-slow": 1.079287636828439,
+        "gbm-d2-fast": 1.056749755806902,
+        "gbm-d3-reg": 1.0580634432251939
+      },
+      "metric": "MAE",
+      "tested_on": 2026,
+      "since": "2026-11-18",
+      "replaced": "gbm-d3"
+    },
+    "RB|receiving_yards": {
+      "name": "gbm-d3",
+      "params": {},
+      "decay": 1.0,
+      "score": 10.335661831850034,
+      "scores": {
+        "gbm-d3": 10.335661831850034,
+        "gbm-d3-recent": 10.276680076878801,
+        "gbm-d4-slow": 10.390360453395932,
+        "gbm-d2-fast": 10.335839747859858,
+        "gbm-d3-reg": 10.34129322704466
+      },
+      "metric": "MAE",
+      "tested_on": 2026,
+      "since": "2026-11-18"
+    },
+    "RB|rush_rec_yards": {
+      "name": "gbm-d2-fast",
+      "params": {
+        "max_depth": 2,
+        "learning_rate": 0.08,
+        "max_iter": 300,
+        "min_samples_leaf": 20
+      },
+      "decay": 0.85,
+      "score": 22.306490455343702,
+      "scores": {
+        "gbm-d3": 22.6861361073305,
+        "gbm-d3-recent": 22.66342313605336,
+        "gbm-d4-slow": 22.6188647951584,
+        "gbm-d2-fast": 22.306490455343702,
+        "gbm-d3-reg": 22.382084916244466
+      },
+      "metric": "MAE",
+      "tested_on": 2026,
+      "since": "2026-11-18",
+      "replaced": "gbm-d3"
+    },
+    "RB|fantasy_pp": {
+      "name": "gbm-d3",
+      "params": {},
+      "decay": 1.0,
+      "score": 4.426600664454508,
+      "scores": {
+        "gbm-d3": 4.426600664454508,
+        "gbm-d3-recent": 4.393146656719725,
+        "gbm-d4-slow": 4.405327976923346,
+        "gbm-d2-fast": 4.411710317809785,
+        "gbm-d3-reg": 4.397828223763575
+      },
+      "metric": "MAE",
+      "tested_on": 2026,
+      "since": "2026-11-18"
+    },
+    "RB|anytime_td": {
+      "name": "gbm-d3-recent",
+      "params": {},
+      "decay": 0.7,
+      "score": 0.45975493860640226,
+      "scores": {
+        "gbm-d3": 0.46656935570027613,
+        "gbm-d3-recent": 0.45975493860640226,
+        "gbm-d4-slow": 0.47029540923188257,
+        "gbm-d2-fast": 0.4656131952701194,
+        "gbm-d3-reg": 0.4696310477726157
+      },
+      "metric": "log loss",
+      "tested_on": 2026,
+      "since": "2026-11-18",
+      "replaced": "gbm-d3"
+    },
+    "WR/TE|receptions": {
+      "name": "gbm-d3",
+      "params": {},
+      "decay": 1.0,
+      "score": 1.3082621066180444,
+      "scores": {
+        "gbm-d3": 1.3082621066180444,
+        "gbm-d3-recent": 1.3082241631791436,
+        "gbm-d4-slow": 1.307072542753031,
+        "gbm-d2-fast": 1.306749329065048,
+        "gbm-d3-reg": 1.3108591221047146
+      },
+      "metric": "MAE",
+      "tested_on": 2026,
+      "since": "2026-11-18"
+    },
+    "WR/TE|receiving_yards": {
+      "name": "gbm-d3",
+      "params": {},
+      "decay": 1.0,
+      "score": 18.82898592586841,
+      "scores": {
+        "gbm-d3": 18.82898592586841,
+        "gbm-d3-recent": 18.700510277809627,
+        "gbm-d4-slow": 19.015250343114417,
+        "gbm-d2-fast": 18.83531013477413,
+        "gbm-d3-reg": 18.848527888593676
+      },
+      "metric": "MAE",
+      "tested_on": 2026,
+      "since": "2026-11-18"
+    },
+    "WR/TE|targets": {
+      "name": "gbm-d3",
+      "params": {},
+      "decay": 1.0,
+      "score": 1.7253388596044472,
+      "scores": {
+        "gbm-d3": 1.7253388596044472,
+        "gbm-d3-recent": 1.7235169422682344,
+        "gbm-d4-slow": 1.7273419310804168,
+        "gbm-d2-fast": 1.7319752258573502,
+        "gbm-d3-reg": 1.7297399415811165
+      },
+      "metric": "MAE",
+      "tested_on": 2026,
+      "since": "2026-11-18"
+    },
+    "WR/TE|rush_rec_yards": {
+      "name": "gbm-d3",
+      "params": {},
+      "decay": 1.0,
+      "score": 19.0644279792196,
+      "scores": {
+        "gbm-d3": 19.0644279792196,
+        "gbm-d3-recent": 18.923817057835805,
+        "gbm-d4-slow": 19.214139267671452,
+        "gbm-d2-fast": 19.042299215636017,
+        "gbm-d3-reg": 19.06708711847699
+      },
+      "metric": "MAE",
+      "tested_on": 2026,
+      "since": "2026-11-18"
+    },
+    "WR/TE|fantasy_pp": {
+      "name": "gbm-d3-recent",
+      "params": {},
+      "decay": 0.7,
+      "score": 4.120846018038589,
+      "scores": {
+        "gbm-d3": 4.1712631321768265,
+        "gbm-d3-recent": 4.120846018038589,
+        "gbm-d4-slow": 4.193662675385536,
+        "gbm-d2-fast": 4.141843656815324,
+        "gbm-d3-reg": 4.156863291194628
+      },
+      "metric": "MAE",
+      "tested_on": 2026,
+      "since": "2026-11-18",
+      "replaced": "gbm-d3"
+    },
+    "WR/TE|anytime_td": {
+      "name": "gbm-d3",
+      "params": {},
+      "decay": 1.0,
+      "score": 0.41772462318488324,
+      "scores": {
+        "gbm-d3": 0.41772462318488324,
+        "gbm-d3-recent": 0.42440160774077673,
+        "gbm-d4-slow": 0.4178971940104959,
+        "gbm-d2-fast": 0.421115797515906,
+        "gbm-d3-reg": 0.42398265172574684
+      },
+      "metric": "log loss",
+      "tested_on": 2026,
+      "since": "2026-11-18"
+    }
+  },
+  "calibration": {
+    "QB|Fantasy Score": {
+      "n": 199,
+      "weight": 0.332220367278798,
+      "shift": -0.02465571137892673,
+      "spread": 1.0036645907770385,
+      "shift_eff": -0.008191129489827078,
+      "spread_eff": 1.0012174516938743,
+      "validation_weeks": 8,
+      "validation_gain": -0.0013480372968197193,
+      "active": false
+    },
+    "QB|Interceptions": {
+      "n": 199,
+      "weight": 0.332220367278798,
+      "shift": 0.040370972516985626,
+      "spread": 0.8368018235841674,
+      "shift_eff": 0.013412059316995226,
+      "spread_eff": 0.9457822418919021,
+      "validation_weeks": 8,
+      "validation_gain": 0.012905734116629125,
+      "active": true
+    },
+    "QB|Pass Attempts": {
+      "n": 199,
+      "weight": 0.332220367278798,
+      "shift": -0.06153881744723206,
+      "spread": 0.9887537957112725,
+      "shift_eff": -0.020444448534222337,
+      "spread_eff": 0.9962637818807065,
+      "validation_weeks": 8,
+      "validation_gain": -0.0015298337955651567,
+      "active": false
+    },
+    "QB|Pass Completions": {
+      "n": 199,
+      "weight": 0.332220367278798,
+      "shift": -0.004213758775712336,
+      "spread": 0.9780998125672732,
+      "shift_eff": -0.0013998964880914105,
+      "spread_eff": 0.992724311687625,
+      "validation_weeks": 8,
+      "validation_gain": 0.00022067448164758523,
+      "active": false
+    },
+    "QB|Pass TDs": {
+      "n": 199,
+      "weight": 0.332220367278798,
+      "ratio": 0.9462776385622163,
+      "ratio_eff": 0.9821523373520551,
+      "validation_weeks": 8,
+      "validation_gain": -0.0008465844148687544,
+      "active": false
+    },
+    "QB|Pass Yards": {
+      "n": 199,
+      "weight": 0.332220367278798,
+      "shift": -0.028722052169114935,
+      "spread": 0.9853700796970893,
+      "shift_eff": -0.009542050720624161,
+      "spread_eff": 0.9951396425037075,
+      "validation_weeks": 8,
+      "validation_gain": -0.0012750336212762315,
+      "active": false
+    },
+    "QB|Pass+Rush Yds": {
+      "n": 199,
+      "weight": 0.332220367278798,
+      "shift": -0.0022263288166029286,
+      "spread": 1.00413086043128,
+      "shift_eff": -0.0007396317771351966,
+      "spread_eff": 1.0013723559696572,
+      "validation_weeks": 8,
+      "validation_gain": -0.0007409010979285021,
+      "active": false
+    },
+    "QB|Rush Yards": {
+      "n": 199,
+      "weight": 0.332220367278798,
+      "shift": 0.008578641682498863,
+      "spread": 0.9453029212460605,
+      "shift_eff": 0.0028499994905129777,
+      "spread_eff": 0.9818285164072889,
+      "validation_weeks": 8,
+      "validation_gain": 0.0023908310252432497,
+      "active": true
+    },
+    "QB|Rush+Rec TDs": {
+      "n": 199,
+      "weight": 0.332220367278798,
+      "ratio": 0.9262517267597136,
+      "ratio_eff": 0.9754993215779348,
+      "validation_weeks": 8,
+      "validation_gain": -0.0005576528581476775,
+      "active": false
+    },
+    "RB|Fantasy Score": {
+      "n": 503,
+      "weight": 0.5570321151716501,
+      "shift": 0.06753628175667825,
+      "spread": 0.9761747583965724,
+      "shift_eff": 0.03761987787775101,
+      "spread_eff": 0.9867285752751671,
+      "validation_weeks": 8,
+      "validation_gain": -0.00025590886415516735,
+      "active": false
+    },
+    "RB|Receiving Yards": {
+      "n": 503,
+      "weight": 0.5570321151716501,
+      "shift": 0.02253017922562107,
+      "spread": 1.0036116825030101,
+      "shift_eff": 0.012550033389244075,
+      "spread_eff": 1.00201182314398,
+      "validation_weeks": 8,
+      "validation_gain": -0.0009721379198131797,
+      "active": false
+    },
+    "RB|Receptions": {
+      "n": 503,
+      "weight": 0.5570321151716501,
+      "ratio": 1.0100648155376084,
+      "ratio_eff": 1.0056064254877266,
+      "validation_weeks": 8,
+      "validation_gain": -0.00036391716506595283,
+      "active": false
+    },
+    "RB|Rush Attempts": {
+      "n": 503,
+      "weight": 0.5570321151716501,
+      "shift": 0.0659090197540046,
+      "spread": 1.0320376498482418,
+      "shift_eff": 0.036713440682463246,
+      "spread_eff": 1.0178459998600948,
+      "validation_weeks": 8,
+      "validation_gain": 0.0030460433659112718,
+      "active": true
+    },
+    "RB|Rush Yards": {
+      "n": 503,
+      "weight": 0.5570321151716501,
+      "shift": 0.05741616256286984,
+      "spread": 0.9994835844174614,
+      "shift_eff": 0.0319826464774347,
+      "spread_eff": 0.9997123399357509,
+      "validation_weeks": 8,
+      "validation_gain": 5.936660672751235e-05,
+      "active": false
+    },
+    "RB|Rush+Rec TDs": {
+      "n": 503,
+      "weight": 0.5570321151716501,
+      "ratio": 1.00581420086801,
+      "ratio_eff": 1.0032386966075404,
+      "validation_weeks": 8,
+      "validation_gain": -0.0007057365409479558,
+      "active": false
+    },
+    "RB|Rush+Rec Yds": {
+      "n": 503,
+      "weight": 0.5570321151716501,
+      "shift": 0.08364739476608746,
+      "spread": 0.9943808935297588,
+      "shift_eff": 0.04659428523515171,
+      "spread_eff": 0.9968699772375068,
+      "validation_weeks": 8,
+      "validation_gain": 0.0012328686395935073,
+      "active": true
+    },
+    "WR/TE|Fantasy Score": {
+      "n": 1211,
+      "weight": 0.7517070142768467,
+      "shift": -0.0018583741830340032,
+      "spread": 0.9757033271763146,
+      "shift_eff": -0.0013969529085376647,
+      "spread_eff": 0.981736020614846,
+      "validation_weeks": 8,
+      "validation_gain": -0.0007865449973561923,
+      "active": false
+    },
+    "WR/TE|Receiving Yards": {
+      "n": 1211,
+      "weight": 0.7517070142768467,
+      "shift": -0.06701593489072183,
+      "spread": 0.9867594248430599,
+      "shift_eff": -0.050376348325676064,
+      "spread_eff": 0.9900469667814684,
+      "validation_weeks": 8,
+      "validation_gain": -0.00022536255470295523,
+      "active": false
+    },
+    "WR/TE|Receptions": {
+      "n": 1211,
+      "weight": 0.7517070142768467,
+      "shift": 0.014239531392836081,
+      "spread": 0.9924441207016015,
+      "shift_eff": 0.010703955628010239,
+      "spread_eff": 0.9943201925323646,
+      "validation_weeks": 8,
+      "validation_gain": -0.0004227027118176511,
+      "active": false
+    },
+    "WR/TE|Rush+Rec TDs": {
+      "n": 1211,
+      "weight": 0.7517070142768467,
+      "ratio": 0.9784447188489951,
+      "ratio_eff": 0.9837967439640801,
+      "validation_weeks": 8,
+      "validation_gain": -0.00027600243077008103,
+      "active": false
+    },
+    "WR/TE|Rush+Rec Yds": {
+      "n": 1211,
+      "weight": 0.7517070142768467,
+      "shift": -0.07044630659091544,
+      "spread": 0.9824844690648782,
+      "shift_eff": -0.0529549827942884,
+      "spread_eff": 0.9868334525372858,
+      "validation_weeks": 8,
+      "validation_gain": 0.0003034684726405998,
+      "active": false
+    },
+    "WR/TE|Targets": {
+      "n": 1211,
+      "weight": 0.7517070142768467,
+      "shift": -0.045986447308792665,
+      "spread": 0.9967488485288362,
+      "shift_eff": -0.034568335003692066,
+      "spread_eff": 0.9975560866346497,
+      "validation_weeks": 8,
+      "validation_gain": -0.0026941856750673098,
+      "active": false
+    }
+  },
+  "decisions": {
+    "min_edge_game": 0.03,
+    "min_edge_prop": 0.06,
+    "kelly_fraction": 0.25,
+    "max_stake": 0.02,
+    "max_exposure": 0.1,
+    "pp_margin": 0.02,
+    "log": [],
+    "last_update": "2026-11-18T18:12:36.663588+00:00"
+  },
+  "last_retune": "2026-11-18T18:11:04.342141+00:00",
+  "model_changes": [
+    {
+      "date": "2026-11-18",
+      "change": "QB|rushing_yards: gbm-d3 -> gbm-d4-slow (11.555 -> 11.414)"
+    },
+    {
+      "date": "2026-11-18",
+      "change": "QB|anytime_td: gbm-d3 -> gbm-d3-reg (0.390 -> 0.380)"
+    },
+    {
+      "date": "2026-11-18",
+      "change": "RB|carries: gbm-d3 -> gbm-d3-recent (3.370 -> 3.317)"
+    },
+    {
+      "date": "2026-11-18",
+      "change": "RB|receptions: gbm-d3 -> gbm-d2-fast (1.073 -> 1.057)"
+    },
+    {
+      "date": "2026-11-18",
+      "change": "RB|rush_rec_yards: gbm-d3 -> gbm-d2-fast (22.686 -> 22.306)"
+    },
+    {
+      "date": "2026-11-18",
+      "change": "RB|anytime_td: gbm-d3 -> gbm-d3-recent (0.467 -> 0.460)"
+    },
+    {
+      "date": "2026-11-18",
+      "change": "WR/TE|fantasy_pp: gbm-d3 -> gbm-d3-recent (4.171 -> 4.121)"
+    }
+  ],
+  "backfilled_season": 2026
+}
