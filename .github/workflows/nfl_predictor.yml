@@ -1,0 +1,50 @@
+name: NFL Matchup Predictor
+
+on:
+  schedule:
+    # Every morning (UTC). nflverse refreshes stats overnight and injury reports during the week.
+    - cron: '23 11 * * *'
+  workflow_dispatch:
+
+jobs:
+  update-predictions:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: nfl_predictor
+
+    steps:
+      - name: Checkout Repository Code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: nfl_predictor/requirements.txt
+
+      - name: Install Python Dependencies
+        run: pip install -r requirements.txt
+
+      - name: Bot 1 - Collect raw data
+        run: python bot_collector.py
+
+      - name: Bot 2 - Compile and organize datasets
+        run: python bot_compiler.py
+
+      - name: Bot 3 - Train models and predict upcoming week
+        run: python bot_predictor.py
+
+      - name: Publish to spreadsheet
+        env:
+          GOOGLE_CREDS_JSON: ${{ secrets.GOOGLE_CREDS_JSON }}
+          NFL_SPREADSHEET_ID: ${{ secrets.NFL_SPREADSHEET_ID }}
+        run: python publisher.py
+
+      - name: Upload Excel workbook
+        uses: actions/upload-artifact@v4
+        with:
+          name: NFL_Matchup_Predictor
+          path: nfl_predictor/data/output/NFL_Matchup_Predictor.xlsx
+          retention-days: 14
