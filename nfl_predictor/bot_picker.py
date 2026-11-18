@@ -577,10 +577,10 @@ def drop_table_and_rules(sh, sheet_id):
     """Requests that remove the Slips table and its colour rules so they can be rebuilt to fit."""
     meta = sh.fetch_sheet_metadata({"fields": "sheets(properties.sheetId,tables.tableId,conditionalFormats)"})
     sheet = next((x for x in meta.get("sheets", []) if x["properties"]["sheetId"] == sheet_id), {})
-    req = [{"deleteTable": {"tableId": t["tableId"]}} for t in sheet.get("tables", [])]
-    req += [{"deleteConditionalFormatRule": {"sheetId": sheet_id, "index": 0}}
-            for _ in sheet.get("conditionalFormats", [])]
-    return req
+    # Rules first: deleting a table also removes the rules inside it, so the other order fails.
+    req = [{"deleteConditionalFormatRule": {"sheetId": sheet_id, "index": 0}}
+           for _ in sheet.get("conditionalFormats", [])]
+    return req + [{"deleteTable": {"tableId": t["tableId"]}} for t in sheet.get("tables", [])]
 
 
 def slips_table_requests(sheet_id, df):
