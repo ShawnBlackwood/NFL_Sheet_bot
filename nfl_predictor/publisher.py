@@ -329,9 +329,10 @@ def overview_tab(report, manifest, week, prop_log):
         ["Predicting", f"{CURRENT_SEASON} Week {week}"],
         ["Your Prop Checker record", record],
         ["", ""],
-        ["How to use: PrizePicks", f"Type Player / Stat / Line into the yellow cells of Prop Checker (player names as in Player Projections; Stat has a dropdown). "
-                                    f"Lean % must beat the break-even: {POWER_BE:.1%} per pick for 2-pick Power, "
-                                    f"~{FLEX_BE:.1%} for 5-6 pick Flex. Below that, skip."],
+        ["How to use: PrizePicks", "Type Player / Stat / Line into the yellow cells of Prop Checker (player names as in Player "
+                                   "Projections; Stat has a dropdown). A pick clears when Lean % beats the break-even "
+                                   f"({POWER_BE:.1%} per pick for 2-pick Power, ~{FLEX_BE:.1%} for 5-6 pick Flex) plus the "
+                                   "safety margin the bot learns from your Prop Log (see Stat Models). Below that, skip."],
         ["How to use: Polymarket", "Polymarket Edges lists bets where the fair probability beats the price to buy. "
                                     "Edge is before Polymarket's fees; game markets are shown only with "
                                     f"≥ ${POLYMARKET_MIN_LIQUIDITY:,.0f} liquidity. Player-prop markets there are very thin."],
@@ -339,11 +340,12 @@ def overview_tab(report, manifest, week, prop_log):
                            f"~{t['result']['games']:,} games), using the real historical spread of outcomes (keeps key numbers 3 and 7)."],
         ["Prop probabilities", "Gradient-boosted projections plus a fitted outcome distribution per stat (skewed for yardage). "
                                "Model Accuracy shows how often ≥58% picks hit on held-out games."],
-        ["How the bots learn", "Every prediction is stored and graded after the game. Each run, stats whose recent "
-                               "predictions ran high, low, too tight or too wide get a correction (scaled by how much evidence "
-                               "there is). Weekly, competing model settings are scored on games they were not trained on and "
-                               "the best one is promoted. Bet thresholds tighten if Best Bets lose money or the market moves "
-                               "against them, and relax when they win."],
+        ["How the bots learn", "Every prediction is stored and graded after the game (see Learning). A per-stat correction "
+                               "for predictions that run high, low, too tight or too wide goes live only after it beats the "
+                               "baseline in a week-by-week self-test. Weekly, five model settings compete on games they were "
+                               "not trained on and a challenger replaces the champion only if it is at least 1% better. Bet "
+                               "thresholds tighten if Best Bets lose money or the price moves against them, and relax when "
+                               "they win with good closing prices."],
         ["", ""],
         ["Best Bets", "Polymarket bets that clear the learned edge threshold, with a suggested stake (% of bankroll, fractional Kelly)"],
         ["Learning", "Scoreboard of graded predictions, learned corrections, champion models and the decision thresholds"],

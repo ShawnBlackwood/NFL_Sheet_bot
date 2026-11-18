@@ -34,6 +34,7 @@ ET = ZoneInfo("America/New_York")
 FILES = {"games": "game_predictions.csv.gz", "props": "prop_predictions.csv.gz", "markets": "market_bets.csv.gz"}
 STATE_FILE = MEMORY / "state.json"
 GROUP_OF = {"QB": "QB", "RB": "RB", "WR": "WR/TE", "TE": "WR/TE"}
+CONTINUOUS_STATS = {"Pass Yards", "Pass+Rush Yds", "Rush Yards", "Receiving Yards", "Rush+Rec Yds", "Fantasy Score"}
 
 CAL_WINDOW_WEEKS = 6     # calibration looks at the most recent weeks only, so it tracks drift
 CAL_PRIOR_N = 400        # shrinkage: a correction gets weight n / (n + CAL_PRIOR_N)
@@ -468,8 +469,9 @@ def report(st) -> pd.DataFrame:
             item = f"{grp} {stat}"
             add("Props by stat (recent weeks)", item, len(d), "Actual inside predicted 80% range",
                 float(np.mean(d.u.between(0.1, 0.9))), 0.80, "target 80%")
-            add("Props by stat (recent weeks)", item, len(d), "Over the fair line",
-                float(np.mean(d.u > 0.5)), 0.50, "target 50%; above means projections run low")
+            if stat in CONTINUOUS_STATS:  # for low counts (TDs, catches) the median is not a fair line
+                add("Props by stat (recent weeks)", item, len(d), "Over the fair line",
+                    float(np.mean(d.u > 0.5)), 0.50, "target 50%; above means projections run low")
             c = st["calibration"].get(f"{grp}|{stat}")
             if c:
                 corr = (f"center x{c['ratio_eff']:.2f}" if "ratio_eff" in c else
@@ -496,7 +498,8 @@ def report(st) -> pd.DataFrame:
     for key, v in sorted(st["registry"].items()):
         add("Models (champion)", key, None, v.get("metric", "MAE"), v.get("score"),
             min(v.get("scores", {}).values()) if v.get("scores") else None,
-            f"{v['name']} since {v.get('since', '')}; tested on {v.get('tested_on', '')} season")
+            f"champion {v['name']} since {v.get('since', '')}; benchmark = best of {len(CANDIDATES)} candidates "
+            f"on the {v.get('tested_on', '')} season")
     dec = st["decisions"]
     add("Decisions", "Min edge, game markets", None, "threshold", dec["min_edge_game"], None, "learned from results and CLV")
     add("Decisions", "Min edge, player props", None, "threshold", dec["min_edge_prop"], None, "learned from results and CLV")
