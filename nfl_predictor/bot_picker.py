@@ -381,7 +381,7 @@ def run(inbox: pd.DataFrame | None = None):
 
 # ---------------------------------------------------------------- tabs
 def leg_text(legs):
-    return "; ".join(f"{l['player']} {l['stat']} {l['pick']} {l['line']:g} ({100 * l['p']:.0f}%)" for l in legs)
+    return "\n".join(f"{l['player']} {l['stat']} {l['pick']} {l['line']:g} ({100 * l['p']:.0f}%)" for l in legs)
 
 
 def slips_tab(slips) -> pd.DataFrame:
@@ -548,8 +548,22 @@ def publish(slips, ledger, legs):
     sh.values_batch_update(body={"valueInputOption": "USER_ENTERED", "data": [
         {"range": f"'{n}'!A1", "values": [list(df.columns)] + P.clean(df)} for n, df in tabs.items()]})
     slips_df = tabs[SLIPS_TAB]
-    if len(slips_df):
+    is_table = len(slips_df) > 0
+    if is_table:
         sh.batch_update({"requests": slips_table_requests(existing[SLIPS_TAB].id, slips_df)})
+    import sheet_style as S
+    meta = S.sheet_metadata(sh)
+    style = []
+    for name, df in tabs.items():
+        sid = existing[name].id
+        style += S.style_requests(sid, name, df, meta.get(sid), table=name == SLIPS_TAB and is_table,
+                                  keep_rules=name == SLIPS_TAB)
+    iid = existing[INBOX_TAB].id
+    style += S.style_requests(iid, INBOX_TAB, pd.DataFrame(columns=INBOX_COLS), meta.get(iid), user_tab=True)
+    try:
+        sh.batch_update({"requests": style})
+    except Exception as e:  # styling must never stop the data from being saved
+        print(f"WARNING: sheet styling failed: {e}")
     print("Picker: updated Google Sheet tabs", ", ".join(tabs))
 
 

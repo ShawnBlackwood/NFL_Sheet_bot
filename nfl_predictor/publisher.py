@@ -684,6 +684,20 @@ def write_gsheet(sh, tabs, checker):
         data.append({"range": f"'{CHECKER_TAB}'!A1", "values": [list(checker.columns)] + clean(checker)})
     sh.values_batch_update(body={"valueInputOption": "USER_ENTERED", "data": data})
 
+    # 4. Look and feel (widths, colours, number formats, notes) in one more call.
+    import sheet_style as S
+    meta = S.sheet_metadata(sh)
+    style = []
+    for name, df in tabs.items():
+        sid = existing[name].id
+        style += S.style_requests(sid, name, df, meta.get(sid))
+    cid = existing[CHECKER_TAB].id
+    style += S.style_requests(cid, CHECKER_TAB, checker, meta.get(cid), user_tab=True)
+    try:
+        sh.batch_update({"requests": style})
+    except Exception as e:  # styling must never stop the data from being saved
+        print(f"WARNING: sheet styling failed: {e}")
+
 
 def build():
     """Build every tab. Returns (tabs owned by the bot, the Prop Checker template)."""

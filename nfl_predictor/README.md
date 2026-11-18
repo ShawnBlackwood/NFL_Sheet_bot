@@ -60,6 +60,10 @@ The **Learning** tab shows all of it: scoreboard by week, calibration by stat, a
 corrections, champion models, thresholds, and a change log. Run the workflow with
 "Force retuning" checked to retune immediately.
 
+## Sheet layout
+
+`sheet_style.py` restyles every tab on each run: tab colours by area (green = Picker, blue = picks and markets, orange = games and players, grey = models and logs), a dark frozen header with hover notes on the less obvious columns, columns sized to their content, `%` / `¢` / `$` number formats, alternating row shading, and colour cues (HIT/MISS, OVER/UNDER, injury status, risk grades, green colour scales on lean, edge and win %). Prop Checker and Lines Inbox only get the look; what you type there is never touched.
+
 ## Picker bot
 
 - **Lines Inbox:** paste PrizePicks lines (Player, Stat, Line). An empty inbox falls back to Suggested Picks.
