@@ -61,6 +61,13 @@ def polymarket_edges(games: pd.DataFrame, dists: pd.DataFrame) -> pd.DataFrame:
     fetched_at, events = load_events()
     if not events:
         return pd.DataFrame()
+    # Only games not yet started: once a game kicks off, Polymarket trades on the live score,
+    # which a pre-game model cannot be compared with (and must never be graded or learned from).
+    if "kickoff" in games:
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        now_et = datetime.now(ZoneInfo("America/New_York")).replace(tzinfo=None)
+        games = games[pd.to_datetime(games.kickoff) > now_et]
     by_teams = {frozenset((r.home_team, r.away_team)): r for r in games.itertuples()}
     R = load_residuals()
     props = {(norm_name(r.player), r.stat): r for r in dists.itertuples()} if len(dists) else {}
