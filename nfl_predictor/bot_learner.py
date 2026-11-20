@@ -261,6 +261,23 @@ def kickoff_passed(kickoffs: pd.Series) -> np.ndarray:
     return (pd.to_datetime(kickoffs) <= now_et).values
 
 
+def drop_in_play(mb: pd.DataFrame, games: pd.DataFrame) -> pd.DataFrame:
+    """Remove Polymarket prices captured after kickoff (live in-game prices).
+
+    Rows first seen after kickoff are dropped; a pre-game row whose latest price was taken
+    in-game loses that price (it is not a closing price). Safe to run on every pass."""
+    if mb.empty or "game_id" not in mb:
+        return mb
+    ko = pd.to_datetime(mb.game_id.map(games.kickoff))
+    ko_utc = ko.dt.tz_localize(ET, ambiguous="NaT", nonexistent="NaT").dt.tz_convert("UTC").dt.tz_localize(None)
+    first = pd.to_datetime(mb.first_seen, errors="coerce")
+    last = pd.to_datetime(mb.last_seen, errors="coerce")
+    mb = mb[~(ko_utc.notna() & (first >= ko_utc))].copy()
+    late = ko_utc.reindex(mb.index).notna() & (last.reindex(mb.index) >= ko_utc.reindex(mb.index))
+    mb.loc[late, ["last_price", "last_prob"]] = np.nan
+    return mb
+
+
 def grade(st):
     games = pd.read_csv(PROCESSED / "games.csv").set_index("game_id")
     pg = pd.read_csv(PROCESSED / "player_games.csv", low_memory=False,
@@ -339,7 +356,7 @@ def update_decisions(st):
             if len(sub) < 30:
                 continue
             roi = float(np.mean(np.where(sub.result == 1, 1 / sub.rec_price - 1, np.where(sub.result == 0.5, 0, -1))))
-            clv = float(np.mean(sub.last_price - sub.rec_price))
+            clv = float(np.nanmean(sub.last_price - sub.rec_price)) if sub.last_price.notna().any() else 0.0
             old = dec[key]
             if clv < 0 or roi < -0.05:
                 dec[key] = min(old + 0.01, 0.12)
@@ -423,6 +440,8 @@ def record(st):
             first_logged=stamp, last_logged=stamp, source="live", status="pending")
         save("props", upsert(load("props"), new, ["game_id", "player_id", "stat"], keep_first=["first_logged"]))
 
+    if len(edges) and "game_id" in edges:  # never bet on, or learn from, games already under way
+        edges = edges[~kickoff_passed(edges.game_id.map(games.kickoff))]
     bets = best_bets(edges, st["decisions"])
     if len(edges):
         e = edges.assign(last_price=edges.price, last_prob=edges.model_prob, last_seen=stamp,
@@ -438,7 +457,7 @@ def record(st):
                 "last_price", "last_prob", "last_seen", "liquidity"]
         e = e.reindex(columns=cols)
         e["market_id"] = e.market_id.astype(str)
-        old = load("markets")
+        old = drop_in_play(load("markets"), games)
         if len(old):
             old["market_id"] = old.market_id.astype(str)
         e = upsert(old, e, ["market_id", "outcome"],
@@ -520,7 +539,8 @@ def report(st) -> pd.DataFrame:
                 "benchmark: average price paid")
             add("Polymarket", "Best Bets", len(r), "ROI per $1 staked", roi, 0.0, "")
             add("Polymarket", "Best Bets", len(r), "Closing-line value (cents)",
-                float(100 * np.mean(r.last_price - r.rec_price)), 0.0, "positive = market moved toward the model")
+                float(100 * np.nanmean(r.last_price - r.rec_price)) if r.last_price.notna().any() else None, 0.0,
+                "positive = market moved toward the model (pre-game prices only)")
 
     for key, v in sorted(st["registry"].items()):
         add("Models (champion)", key, None, v.get("metric", "MAE"), v.get("score"),
