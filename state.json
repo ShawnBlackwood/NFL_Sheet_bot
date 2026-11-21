@@ -447,7 +447,7 @@
       "shift_eff": -0.019208573035431786,
       "spread_eff": 0.9919214442792967,
       "validation_weeks": 8,
-      "validation_gain": -0.0016457068637641082,
+      "validation_gain": -0.001645706863764109,
       "active": false
     },
     "QB|Interceptions": {
@@ -491,7 +491,7 @@
       "shift_eff": -0.02360325450347337,
       "spread_eff": 0.9754670273763002,
       "validation_weeks": 8,
-      "validation_gain": -0.0012259402950518558,
+      "validation_gain": -0.0012259402950518584,
       "active": false
     },
     "QB|Pass Yards": {
@@ -544,7 +544,7 @@
       "shift_eff": 0.03585068453237519,
       "spread_eff": 0.9833916103573699,
       "validation_weeks": 8,
-      "validation_gain": 3.713292084992154e-05,
+      "validation_gain": 3.713292084992143e-05,
       "active": false
     },
     "RB|Receiving Yards": {
@@ -575,7 +575,7 @@
       "shift_eff": 0.03799328479065889,
       "spread_eff": 1.0189788676548102,
       "validation_weeks": 8,
-      "validation_gain": -0.0014365667435763457,
+      "validation_gain": -0.0014365667435763448,
       "active": false
     },
     "RB|Rush Yards": {
@@ -586,7 +586,7 @@
       "shift_eff": 0.03606260572454075,
       "spread_eff": 1.0014611825658972,
       "validation_weeks": 8,
-      "validation_gain": -0.002184990695406357,
+      "validation_gain": -0.0021849906954063574,
       "active": false
     },
     "RB|Rush+Rec TDs": {
@@ -606,7 +606,7 @@
       "shift_eff": 0.04521586517929854,
       "spread_eff": 0.9996904411812528,
       "validation_weeks": 8,
-      "validation_gain": -0.0024329253151780736,
+      "validation_gain": -0.0024329253151780727,
       "active": false
     },
     "WR/TE|Fantasy Score": {
@@ -617,7 +617,7 @@
       "shift_eff": -0.0037608267187743297,
       "spread_eff": 0.9803724048008117,
       "validation_weeks": 8,
-      "validation_gain": -0.0007152374638635628,
+      "validation_gain": -0.0007152374638635629,
       "active": false
     },
     "WR/TE|Receiving Yards": {
@@ -639,7 +639,7 @@
       "shift_eff": -0.0027605964001154964,
       "spread_eff": 0.9918923474757652,
       "validation_weeks": 8,
-      "validation_gain": -0.0008178506337706904,
+      "validation_gain": -0.0008178506337706902,
       "active": false
     },
     "WR/TE|Rush+Rec TDs": {
