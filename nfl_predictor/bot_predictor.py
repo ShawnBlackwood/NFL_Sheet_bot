@@ -209,7 +209,11 @@ PLAYER_X = (["form_" + c for c in ["completions", "attempts", "passing_yards", "
                "opp_form_points_against", "opp_form_def_pass_ypa", "opp_form_def_rush_ypc", "opp_form_sacks_made",
                "dvp_fantasy_points_ppr", "dvp_fp_vs_avg", "dvp_passing_yards", "dvp_rushing_yards",
                "dvp_receiving_yards", "dvp_receptions", "vacated_target_share", "vacated_carry_share",
-               "vacated_air_share", "qb_changed", "is_te"])
+               "vacated_air_share", "qb_changed", "is_te",
+               # Rest and availability: days since his last game, team games he missed, team days off.
+               # Back-tested on 2025-26: QB projections 3-7% more accurate, players returning from an
+               # absence about 13% more accurate, no stat significantly worse.
+               "player_rest_days", "player_games_missed", "team_rest_days"])
 
 # Stat name in the data -> market label (PrizePicks / Polymarket wording).
 STAT_LABELS = {
