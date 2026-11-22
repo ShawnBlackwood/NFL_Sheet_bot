@@ -559,10 +559,8 @@ def sheets_configured() -> bool:
     return bool(SPREADSHEET_ID and (keyless_available() or GOOGLE_CREDS_JSON))
 
 
-def gsheet():
-    import gspread
-    from google.auth.exceptions import GoogleAuthError
-    scopes = ["https://www.googleapis.com/auth/spreadsheets"]
+def google_credentials(scopes):
+    """(credentials, service-account email, how it signs in): keyless when the workflow set it up."""
     if keyless_available():
         from google.auth import identity_pool
         info = json.loads(open(os.environ["GOOGLE_APPLICATION_CREDENTIALS"]).read())
@@ -577,6 +575,13 @@ def gsheet():
         email = creds.get("client_email", "(no client_email in GOOGLE_CREDS_JSON)")
         c = Credentials.from_service_account_info(creds, scopes=scopes)
         how = "service-account key (GOOGLE_CREDS_JSON)"
+    return c, email, how
+
+
+def gsheet():
+    import gspread
+    from google.auth.exceptions import GoogleAuthError
+    c, email, how = google_credentials(["https://www.googleapis.com/auth/spreadsheets"])
     print(f"Publisher: writing to Google Sheets as {email} via {how}")
     try:
         # BackOffHTTPClient waits and retries automatically if Google says "too many requests".
