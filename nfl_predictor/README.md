@@ -64,10 +64,6 @@ corrections, champion models, thresholds, and a change log. Run the workflow wit
 
 `sheet_style.py` restyles every tab on each run: tab colours by area (green = Picker, blue = picks and markets, orange = games and players, grey = models and logs), a dark frozen header with hover notes on the less obvious columns, columns sized to their content, `%` / `¢` / `$` number formats, alternating row shading, and colour cues (HIT/MISS, OVER/UNDER, injury status, risk grades, green colour scales on lean, edge and win %). Prop Checker and Lines Inbox only get the look; what you type there is never touched.
 
-## Gameday email
-
-`bot_mailer.py` (workflow `nfl_gameday_email.yml`, every evening at 7:17 pm Central) emails the bots' best plays for tomorrow's games to everyone the NFL Spreadsheet is shared with: Picker slips with stakes and expected payouts, top Suggested Picks, Polymarket Best Bets and game picks. Recipients are read from the sheet's sharing list each time (service accounts left out) and Bcc'd. It is sent from the bot's own Gmail with an app password: add the secrets `MAIL_USERNAME` and `MAIL_APP_PASSWORD`. Optional variables: `MAIL_EXCLUDE` (addresses to leave out) and `MAIL_TO` (used only if the sharing list can't be read). Each gameday is emailed once. Run it by hand from the Actions tab with *dry run* to preview without sending.
-
 ## Picker bot
 
 - **Lines Inbox:** paste PrizePicks lines (Player, Stat, Line). An empty inbox falls back to Suggested Picks.
