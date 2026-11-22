@@ -11,14 +11,12 @@ real market price by more than MAX_TRUSTED_EDGE (that is far more often a model 
 
 Picks are stored in memory before kickoff and graded HIT / MISS / PUSH / VOID afterwards.
 """
-import gzip
-import json
 
 import numpy as np
 import pandas as pd
 from sklearn.isotonic import IsotonicRegression
 
-from config import CURRENT_SEASON, MEMORY, OUTPUT, PRIZEPICKS_BREAKEVEN, PROCESSED, RAW, STAT_COLUMNS
+from config import CURRENT_SEASON, MEMORY, OUTPUT, PRIZEPICKS_BREAKEVEN, PROCESSED, STAT_COLUMNS
 
 PICKS_FILE = MEMORY / "suggested_picks.csv.gz"
 MAX_PICKS = 20
@@ -46,11 +44,8 @@ def save(df: pd.DataFrame):
 # ----------------------------------------------------------------- lines
 def market_lines() -> dict:
     """{(normalized player name, stat label): (line, market P(over))} from Polymarket prop ladders."""
-    from markets import norm_name
-    path = RAW / "polymarket.json.gz"
-    if not path.exists():
-        return {}
-    events = json.load(gzip.open(path, "rt"))["events"]
+    from markets import load_events, norm_name
+    _, events = load_events()  # empty if missing or stale
     ladders = {}
     for ev in events:
         if not ev.get("slug", "").endswith("player-props"):
@@ -189,7 +184,9 @@ def grade() -> pd.DataFrame:
     pg = pg[pg.played == True].drop_duplicates(["game_id", "player_id"]).set_index(["game_id", "player_id"])  # noqa: E712
     actual, result = [], []
     for r in picks.itertuples():
-        if r.result in ("HIT", "MISS", "PUSH", "VOID") or not bool(games.played.get(r.game_id, False)):
+        # Wait for the player stats, not just the final score (they land hours later).
+        final = games.stats_final if "stats_final" in games else games.played
+        if r.result in ("HIT", "MISS", "PUSH", "VOID") or not bool(final.get(r.game_id, False)):
             actual.append(r.actual)
             result.append(r.result)
             continue

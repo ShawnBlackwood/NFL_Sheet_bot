@@ -88,7 +88,10 @@ def run() -> dict:
         n = collect_polymarket()
         print(f"  polymarket: {n} open NFL events")
     except Exception as e:  # markets are a bonus; never block predictions on them
-        print(f"  polymarket: skipped ({e})")
+        # Never fall back to an older snapshot (restored from cache): stale prices would be
+        # compared, logged and graded as if they were current.
+        (RAW / "polymarket.json.gz").unlink(missing_ok=True)
+        print(f"  polymarket: skipped, no prices this run ({e})")
     manifest = {"collected_at": datetime.now(timezone.utc).isoformat(), "files": dict(results)}
     (RAW / "manifest.json").write_text(json.dumps(manifest, indent=2))
     print(f"Collector: {sum(s not in ('cached', 'not published') for _, s in results)} files downloaded, "

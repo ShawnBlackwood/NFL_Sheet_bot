@@ -140,6 +140,56 @@ def add_snap_share(p: pd.DataFrame) -> pd.DataFrame:
     return p.merge(snaps.rename(columns={"gsis_id": "player_id"}), on=["game_id", "player_id"], how="left")
 
 
+def add_zero_stat_games(p: pd.DataFrame) -> pd.DataFrame:
+    """Add a 0-stat row for skill players who took offensive snaps but recorded no stats.
+
+    nflverse's weekly stats only list players who touched the ball, so a receiver who played
+    20 snaps without a target is missing. PrizePicks and Polymarket grade that game as 0, so
+    the bots must too (instead of voiding it), and the models should learn from it.
+    Back-test (2025 and 2026 held out): 27 of 38 stat models more accurate, average projection
+    bias from +0.63 to +0.08. Only games whose stats are already published get these rows."""
+    snaps = read_seasons("snap_counts")
+    ids_path = RAW / "players.csv"
+    if snaps.empty or not ids_path.exists() or p.empty:
+        return p
+    ids = pd.read_csv(ids_path, usecols=["gsis_id", "pfr_id", "display_name", "position"], low_memory=False)
+    ids = ids.dropna(subset=["gsis_id", "pfr_id"]).drop_duplicates("pfr_id")
+    sn = snaps[snaps.offense_snaps.fillna(0) > 0].merge(ids, left_on="pfr_player_id", right_on="pfr_id",
+                                                        suffixes=("_snap", ""))
+    sn["position"] = sn.position.fillna(sn.position_snap).replace({"FB": "RB"})
+    # Not QBs: a quarterback with snaps but no stats is almost always a backup taking a kneel-down,
+    # and adding those made QB projections slightly worse in back-tests (RB/WR/TE got better).
+    sn = sn[sn.position.isin(["RB", "WR", "TE"]) & sn.game_id.isin(set(p.game_id))]
+    have = set(zip(p.game_id, p.player_id))
+    sn = sn[[(g, i) not in have for g, i in zip(sn.game_id, sn.gsis_id)]].drop_duplicates(["game_id", "gsis_id"])
+    if sn.empty:
+        return p
+    meta = p[["game_id", "season", "week", "season_type"]].drop_duplicates("game_id").set_index("game_id")
+    zero = pd.DataFrame({"player_id": sn.gsis_id.values, "player_display_name": sn.display_name.values,
+                         "player_name": sn.display_name.values, "position": sn.position.values,
+                         "game_id": sn.game_id.values, "team": sn.team.values, "opponent_team": sn.opponent.values})
+    for c in ("season", "week", "season_type"):
+        zero[c] = zero.game_id.map(meta[c]).values
+    stat_cols = [c for c in p.columns if c not in zero.columns and pd.api.types.is_numeric_dtype(p[c])]
+    for c in stat_cols:
+        zero[c] = 0.0
+    return pd.concat([p, zero], ignore_index=True)
+
+
+def roster_now() -> pd.DataFrame:
+    """Each player's current roster status and team (nflverse players.csv, refreshed every run)."""
+    path = RAW / "players.csv"
+    if not path.exists():
+        return pd.DataFrame(columns=["player_id", "roster_status", "latest_team"])
+    r = pd.read_csv(path, usecols=["gsis_id", "status", "latest_team"], low_memory=False).dropna(subset=["gsis_id"])
+    return r.drop_duplicates("gsis_id").rename(columns={"gsis_id": "player_id", "status": "roster_status"})
+
+
+# Only players on the active roster get an upcoming-game row: not injured reserve (RES), PUP,
+# practice squad (DEV), cut, suspended, retired, etc. (none of them can play this week).
+PLAYABLE_STATUS = {"ACT", "INA"}
+
+
 def ruled_out(injuries: pd.DataFrame, week: int) -> set:
     """Players expected to miss the upcoming week.
 
@@ -193,6 +243,7 @@ def build_player_games(games: pd.DataFrame, team_games: pd.DataFrame, injuries: 
     p = p[p.season_type.isin(["REG", "POST"])].copy()
     p["position"] = p.position.replace({"FB": "RB"})
     p = p[p.position.isin(SKILL_POSITIONS)]
+    p = add_zero_stat_games(p)
     z = lambda c: p[c].fillna(0)  # noqa: E731
     p["total_tds"] = z("rushing_tds") + z("receiving_tds")
     p["rush_rec_yards"] = z("rushing_yards") + z("receiving_yards")
@@ -232,6 +283,12 @@ def build_player_games(games: pd.DataFrame, team_games: pd.DataFrame, injuries: 
         recent_weeks = sorted(cur.week.unique())[-3:]
         last = (cur[cur.week.isin(recent_weeks)].sort_values("week")
                 .groupby("player_id").tail(1)[["player_id", "player_display_name", "position", "team"]])
+        # Current roster: drop players who can't play (IR, practice squad, cut...) and follow trades.
+        roster = roster_now()
+        last = last.merge(roster, on="player_id", how="left")
+        last = last[last.roster_status.isna() | last.roster_status.isin(PLAYABLE_STATUS)]
+        last["team"] = last.latest_team.where(last.latest_team.notna() & (last.latest_team != ""), last.team)
+        last = last.drop(columns=["roster_status", "latest_team"])
         future = last.merge(nxt, on="team").rename(columns={"opp": "opponent_team"})
         future["played"] = False
         future["season_type"] = "REG"
@@ -297,6 +354,9 @@ def run():
     team_games = build_team_games(games)
     injuries = build_injuries()
     players, dvp = build_player_games(games, team_games, injuries)
+    # A game's score is published within minutes, its player stats only overnight. Player props
+    # and slips are graded only once the stats are in (otherwise every leg would look "did not play").
+    games["stats_final"] = games.played & games.game_id.isin(set(players.loc[players.played == True, "game_id"]))  # noqa: E712
 
     games.to_csv(PROCESSED / "games.csv", index=False)
     team_games.to_csv(PROCESSED / "team_games.csv", index=False)
