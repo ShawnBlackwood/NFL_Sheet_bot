@@ -57,7 +57,8 @@ def recipients() -> tuple[list, str]:
         r = AuthorizedSession(creds).get(
             f"https://www.googleapis.com/drive/v3/files/{SPREADSHEET_ID}/permissions",
             params={"fields": "permissions(emailAddress,type,deleted)", "supportsAllDrives": "true"}, timeout=30)
-        r.raise_for_status()
+        if not r.ok:
+            raise RuntimeError(f"Google said {r.status_code}: {r.text[:300]}")
         found = {p["emailAddress"].lower() for p in r.json().get("permissions", [])
                  if p.get("type") in ("user", "group") and p.get("emailAddress") and not p.get("deleted")}
         source = "the sheet's sharing list"
