@@ -244,6 +244,7 @@ def build_player_games(games: pd.DataFrame, team_games: pd.DataFrame, injuries: 
     p["last3_fp"] = p.groupby("player_id").fantasy_pp.transform(lambda s: s.shift(1).rolling(3, min_periods=1).mean())
     p["career_games"] = p.groupby("player_id").cumcount()
     p["season_games"] = p.groupby(["player_id", "season"]).cumcount()
+    p = add_player_rest(p, team_games)
 
     # Game context from the player's team, teammates' absences, and opponent quality.
     ctx = team_games[["game_id", "team", "is_home", "vegas_spread", "vegas_implied", "indoors", "temp", "wind",
@@ -258,6 +259,28 @@ def build_player_games(games: pd.DataFrame, team_games: pd.DataFrame, injuries: 
                      "dvp_passing_yards", "dvp_rushing_yards", "dvp_receiving_yards", "dvp_receptions"]]
                 .rename(columns={"defense": "opponent_team"}), on=["game_id", "opponent_team", "position"], how="left")
     return p, dvp
+
+
+MAX_REST_DAYS = 28  # longer gaps (offseason, long injuries) are treated alike
+
+
+def add_player_rest(p: pd.DataFrame, team_games: pd.DataFrame) -> pd.DataFrame:
+    """Rest and availability for each player-game, from the player's own history (rows sorted by
+    player and kickoff):
+      player_rest_days    days since his previous game (capped; blank for a first game)
+      player_games_missed his team's games since his previous one: a return from injury or benching
+      team_rest_days      his team's days off before this game (short week, bye)
+    The upcoming game's row uses the same history, so the features are known before kickoff."""
+    prev = p.groupby("player_id").kickoff.shift(1)
+    days = (pd.to_datetime(p.kickoff) - pd.to_datetime(prev)).dt.total_seconds() / 86400
+    p["player_rest_days"] = days.clip(upper=MAX_REST_DAYS).round(1)
+    order = team_games.sort_values(["team", "kickoff"]).assign(team_game_no=lambda t: t.groupby(["team", "season"]).cumcount())
+    p = p.merge(order[["game_id", "team", "team_game_no", "rest"]].rename(columns={"rest": "team_rest_days"}),
+                on=["game_id", "team"], how="left")
+    same_season = p.groupby("player_id").season.shift(1) == p.season
+    prev_no = p.groupby("player_id").team_game_no.shift(1)
+    p["player_games_missed"] = np.where(same_season, (p.team_game_no - prev_no - 1).clip(lower=0), np.nan)
+    return p.drop(columns="team_game_no")
 
 
 def build_injuries() -> pd.DataFrame:
