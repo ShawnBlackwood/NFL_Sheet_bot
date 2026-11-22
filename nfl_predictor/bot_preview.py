@@ -97,6 +97,8 @@ def preview(mem: Path, date: str, all_bets: bool = False) -> list[dict]:
 
     # Best Bets still good at the latest price
     m = pd.read_csv(mem / "market_bets.csv.gz", low_memory=False)
+    if "result" not in m:  # nothing graded yet (first run): every bet is still open
+        m["result"] = float("nan")
     bet_ids = set(upcoming.game_id) if all_bets else ids
     m = m[m.game_id.isin(bet_ids) & m.result.isna()]
     if len(m):
