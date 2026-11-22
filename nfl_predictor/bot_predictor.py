@@ -6,7 +6,7 @@ prediction-market prices.
 
 Team model
   * Picks ridge vs gradient boosting per target (margin, total) by
-    leave-one-season-out cross-validation.
+    time-ordered cross-validation (each season predicted only from earlier ones).
   * Blends the model with the Vegas line using weights learned from the
     out-of-fold predictions (the market is very informative; the blend only
     trusts the model as much as it has earned).
@@ -96,11 +96,17 @@ def candidates():
     }
 
 
-def loso(hist, target, make):
-    """Leave-one-season-out predictions."""
+def forward_cv(hist, target, make):
+    """Out-of-sample predictions in time order: each season is predicted by a model trained only on
+    the seasons before it, so the first season gets none (NaN).
+
+    Replaces leave-one-season-out, which let later seasons inform predictions of earlier ones.
+    Back-tested on 2026 (weights learned from 2023-25 only): the model's weight fell from 0.04 to 0
+    on margins and from 0.22 to 0.13 on totals, and 2026 margin error, total error and win-probability
+    Brier all improved slightly; Vegas alone was still best, so the old scheme over-trusted the model."""
     pred = pd.Series(np.nan, index=hist.index)
-    for s in hist.season.unique():
-        tr, te = hist.season != s, hist.season == s
+    for s in sorted(hist.season.unique())[1:]:
+        tr, te = hist.season < s, hist.season == s
         pred[te] = make().fit(hist.loc[tr, TEAM_X], hist.loc[tr, target]).predict(hist.loc[te, TEAM_X])
     return pred
 
@@ -135,15 +141,17 @@ def fit_team(g: pd.DataFrame, cutoff=None, save=True):
     if cutoff is not None:
         hist = hist[hist.kickoff < cutoff]
     report, models, weights = {}, {}, {}
+    fit_rows = hist  # final models train on every finished game
+    hist = hist[hist.season > hist.season.min()].copy()  # rows with time-ordered out-of-sample predictions
     for target, line in [("result", "spread_line"), ("total", "total_line")]:
-        scores = {name: loso(hist, target, make) for name, make in candidates().items()}
+        scores = {name: forward_cv(fit_rows, target, make).loc[hist.index] for name, make in candidates().items()}
         best = min(scores, key=lambda n: np.mean(np.abs(scores[n] - hist[target])))
         oof = scores[best]
         has = hist[line].notna()
         w = convex_weight(oof[has].values, hist.loc[has, line].values, hist.loc[has, target].values)
         blended = (hist[line] + w * (oof - hist[line])).where(has, oof)
         hist[f"oof_{target}"] = blended
-        models[target] = candidates()[best]().fit(hist[TEAM_X], hist[target])
+        models[target] = candidates()[best]().fit(fit_rows[TEAM_X], fit_rows[target])
         weights[target] = w
         cur = hist.season == CURRENT_SEASON
         report[target] = {
@@ -329,7 +337,13 @@ def fit_gbm(rows, target, cfg, classifier=False):
     if decay < 1:
         keep = np.random.default_rng(7).random(len(rows)) < sample_weights(rows, decay)
         rows = rows[keep]
-    return cls(**{**GBM, **cfg.get("params", {})}).fit(rows[PLAYER_X], rows[target])
+    params = {**GBM, **cfg.get("params", {})}
+    y = rows[target]
+    if classifier:
+        params.pop("loss", None)  # classifiers always use log loss
+    elif params.get("loss") == "poisson":
+        y = y.clip(lower=0)  # Poisson loss needs y >= 0 (a few rushing totals are negative)
+    return cls(**params).fit(rows[PLAYER_X], y)
 
 
 def td_probability(train_rows, predict_rows):
@@ -340,8 +354,10 @@ def td_probability(train_rows, predict_rows):
     scored as well as the best single setting on held-out games."""
     import bot_learner as learner
     rows = train_rows.assign(_y=(train_rows.total_tds.fillna(0) >= 1).astype(int))
+    # Settings that only change the regression loss would repeat another setting as a classifier.
+    cfgs = [c for c in learner.CANDIDATES if "loss" not in c.get("params", {})]
     return np.mean([fit_gbm(rows, "_y", cfg, classifier=True).predict_proba(predict_rows[PLAYER_X])[:, 1]
-                    for cfg in learner.CANDIDATES], axis=0)
+                    for cfg in cfgs], axis=0)
 
 
 def player_frame(upcoming_games=None):

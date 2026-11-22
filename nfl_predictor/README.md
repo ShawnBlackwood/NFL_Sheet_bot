@@ -43,11 +43,13 @@ Each run goes collect → compile → **learn** → predict → **record** → p
    voided, the same way sportsbooks void a bet.
 3. **Calibration (every run).** For each position group and stat, the last 6 weeks of graded
    props show whether predictions run high, low, too tight or too wide. The learned
-   correction is weighted by evidence (n / (n + 150)), so a handful of games barely moves it.
+   correction is weighted by evidence (n / (n + 400)), so a handful of games barely moves it.
    It flows into the Stat Models tab, so Prop Checker uses the corrected numbers automatically.
-4. **Champion/challenger (weekly).** Five model settings, varying tree depth, learning rate,
-   regularization and how much recent seasons count, are trained on earlier seasons and scored on
-   the current one. A challenger replaces the champion only if it is at least 1% better.
+4. **Champion/challenger (weekly).** Seven model settings, varying tree depth, learning rate,
+   regularization, how much recent seasons count, and the loss (squared error, or Poisson for
+   skewed, non-negative stats such as yardage), are trained on earlier seasons and scored on the
+   current one. A challenger replaces the default only if it is at least 1% more accurate and the
+   gain is statistically clear (paired t-stat of 2 or more on held-out games).
 5. **Decisions.** Best Bets need an edge above a learned threshold and are sized with quarter
    Kelly, capped at 2% of bankroll per bet and 10% in total. Weekly, once 30 or more Best Bets are graded:
    losing money or negative closing-line value (the price moving away from the model) raises the
@@ -81,13 +83,16 @@ corrections, champion models, thresholds, and a change log. Run the workflow wit
 
 ## How the probabilities are built
 
-**Games.** A stats-only model (ridge regression or gradient boosting, chosen by
-leave-one-season-out cross-validation) is blended with the Vegas line. The weight is learned
+**Games.** A stats-only model (ridge regression or gradient boosting, chosen by time-ordered
+cross-validation: each season is predicted only by a model trained on the seasons before it) is
+blended with the Vegas line. The weight is learned
 from about 1,000 games and capped so the blend never goes past the line. Win, spread, total
 and team-total probabilities come from the real historical spread of outcomes around the
-estimate, which keeps NFL key numbers (3, 7). Result: the blend matches Vegas (win-probability
-Brier 0.2095 vs 0.2100). On its own, the stats model is worse than the line, so it only gets
-about 7% weight on margins and none on totals.
+estimate, which keeps NFL key numbers (3, 7). On its own, the stats model is worse than the
+line, and measured in time order it earns no weight (2023-26 data: 0 on margins and totals), so
+game probabilities are effectively Vegas's line with a realistic outcome spread (win-probability
+Brier 0.2073 vs 0.2070 for the no-vig moneyline over 719 games). Edges on game markets therefore
+reflect where Polymarket disagrees with Vegas, not a stats-model insight.
 
 **Props.** A gradient-boosted projection for each stat and position group, plus a fitted
 outcome distribution: a normal curve for QB passing, a skewed (square-root normal) curve for
