@@ -554,7 +554,9 @@ def legs_tab(legs) -> pd.DataFrame:
 def publish(slips, ledger, legs):
     """Write the Picker tabs (never touching Lines Inbox values or the main bot's tabs)."""
     import publisher as P
-    tabs = {SLIPS_TAB: slips_tab(slips), ACCOUNT_TAB: account_tab(slips, ledger), LEGS_TAB: legs_tab(legs)}
+    from bot_preview import gameday_tab
+    tabs = {SLIPS_TAB: slips_tab(slips), ACCOUNT_TAB: account_tab(slips, ledger), LEGS_TAB: legs_tab(legs),
+            "Best Bets": gameday_tab(MEMORY)}  # its slips change with every Picker run
     for name, df in tabs.items():
         df.to_csv(OUTPUT / f"{name.lower().replace(' ', '_')}.csv", index=False)
     if not P.sheets_configured():

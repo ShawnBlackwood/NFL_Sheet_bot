@@ -38,7 +38,7 @@ TAB_COLORS = {
 }
 FROZEN_COLS = {"Player Projections": 1, "Game Predictions": 4, "Picker Slips": 2, "Suggested Picks": 1,
                "Picks Record": 2, "Picker Legs": 1, "Learning": 2, "Picker Account": 2, "Polymarket Edges": 1,
-               "Best Bets": 1, "Injuries": 3, "Team Power": 1, "Defense vs Position": 1, "Overview": 1}
+               "Best Bets": 2, "Injuries": 3, "Team Power": 1, "Defense vs Position": 1, "Overview": 1}
 NOTES = {
     "Lean %": "The model's chance this pick hits.",
     "Risk": "Green: 45%+ chance the slip makes a profit. Yellow: 25-45%. Red: under 25%.",
@@ -70,6 +70,10 @@ NOTES = {
     "Opp vs League Avg": "Fantasy points this defence allows vs the league average for his position (1.1 = 10% more).",
     "Team Vacated Targets %": "Share of team targets from injured or departed players that must go somewhere.",
     "Clears Flex Break-even": "YES if the chance beats the 6-pick Flex break-even per pick.",
+    "Section": "Picker slip, Suggested Pick, Polymarket Best Bet or Game pick.",
+    "Stake $": "Bank money on this play (simulated $100 banks), never under $1.",
+    "Expected Payout $": "Stake x expected return: what the play pays back on average, not a likely result.",
+    "Chance %": "The bot's chance this play wins (for a slip: chance it makes a profit).",
     "Result": "HIT / MISS from the final box score. VOID = did not play; withdrawn = dropped before kickoff.",
 }
 RESULT_COLS = {"Result", "result", "pick_correct"}
@@ -247,6 +251,17 @@ def colour_rules(sheet_id, name, df):
                 "ranges": [grid(sheet_id, 1, max(n_rows, 2), i, i + 1)],
                 "gradientRule": {"minpoint": {"color": SCALE_LOW, "type": "NUMBER", "value": str(lo)},
                                  "maxpoint": {"color": SCALE_HIGH, "type": "NUMBER", "value": str(hi)}}}}})
+    if "Risk" in cols and name != "Picker Slips":
+        i = cols.index("Risk")
+        for w, bg, tx in (("Green", GREEN_BG, GREEN_TX), ("Yellow", AMBER_BG, AMBER_TX), ("Red", RED_BG, RED_TX)):
+            req.append(cond(sheet_id, n_rows, i, "TEXT_EQ", [w],
+                            {"backgroundColor": bg, "textFormat": {"bold": True, "foregroundColor": tx}}))
+    if name == "Best Bets" and "Section" in cols:
+        # A coloured band per section, so slips, picks, bets and games read as groups.
+        i = cols.index("Section")
+        for w, color in (("Picker slip", rgb(0.2, 0.62, 0.33)), ("Suggested Pick", rgb(0.16, 0.45, 0.82)),
+                         ("Polymarket Best Bet", rgb(0.45, 0.3, 0.75)), ("Game pick", rgb(0.93, 0.55, 0.13))):
+            req.append(cond(sheet_id, n_rows, i, "TEXT_EQ", [w], {"textFormat": {"bold": True, "foregroundColor": color}}))
     if name == "Picker Account":
         # Profit in green, losses in red; risk rows and section labels stand out.
         req.append(cond(sheet_id, n_rows, 2, "CUSTOM_FORMULA", ['=AND(ISNUMBER(C2),C2<0)'],
