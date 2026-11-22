@@ -275,15 +275,11 @@ def picks_record_line():
 
 
 def best_bets_tab():
-    path = OUTPUT / "best_bets.csv"
-    b = pd.read_csv(path) if path.exists() and path.stat().st_size > 5 else pd.DataFrame()
-    if b.empty:
-        return pd.DataFrame({"Note": ["No bet clears the learned edge threshold right now. That is a normal result."]})
-    return pd.DataFrame({
-        "Game": b.game, "Kickoff": b.kickoff, "Type": b.type, "Bet": b.side, "Fair %": r(100 * b.model_prob),
-        "Price ¢": r(100 * b.price), "Edge (pts)": r(100 * b.edge), "Stake (% bankroll)": r(100 * b.stake, 2),
-        "Liquidity $": b.liquidity, "Note": b.note.fillna(""),
-    })
+    """Best Bets: the next gameday's plays (Picker slips, Suggested Picks, game picks) plus this
+    week's Polymarket Best Bets. The Picker rewrites it too, so its slips are always current."""
+    from bot_preview import gameday_tab
+    from config import MEMORY
+    return gameday_tab(MEMORY)
 
 
 def learning_tab():
@@ -402,7 +398,9 @@ def overview_tab(report, manifest, week, prop_log):
                             "learned safety margin, against Polymarket's line or the player's recent median. Stored before kickoff."],
         ["Picks Record", "Every suggested pick, graded HIT / MISS / PUSH / VOID from the final box score. Picks withdrawn before "
                          "kickoff are not graded. The hit rate feeds back into the safety margin."],
-        ["Best Bets", "Polymarket bets that clear the learned edge threshold, with a suggested stake (% of bankroll, fractional Kelly)"],
+        ["Best Bets", "The next gameday's best plays in one place: the Picker's slips (risk, bank money, expected payout), "
+                      "the strongest Suggested Picks, game picks, and this week's Polymarket Best Bets (learned edge threshold, "
+                      "fractional Kelly stake on a $100 bank, never under $1). Refreshed by every bot run."],
         ["Learning", "Scoreboard of graded predictions, learned corrections, champion models and the decision thresholds"],
         ["Game Predictions", "Pick, fair win %, Vegas no-vig %, Polymarket price, fair / Vegas / stats-only spread and total, form, weather, head-to-head, injuries"],
         ["Polymarket Edges", "Polymarket NFL markets with at least 1 point of edge vs fair value, best first (game markets priced 10-90¢; player props need $100+ liquidity)"],
