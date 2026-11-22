@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 import numpy as np
 import pandas as pd
 
-from config import (CURRENT_SEASON, GOOGLE_CREDS_JSON, OUTPUT, POLYMARKET_MIN_LIQUIDITY, PRIZEPICKS_BREAKEVEN,
+from config import (CURRENT_SEASON, GOOGLE_CREDS_JSON, MEMORY, OUTPUT, POLYMARKET_MIN_LIQUIDITY, PRIZEPICKS_BREAKEVEN,
                     PROCESSED, SEASONS, SPREADSHEET_ID)
 from markets import NICKNAMES
 
@@ -733,6 +733,9 @@ def build():
     prop_log = update_prop_log(old_props, entries, players_all, week)
     log.to_csv(LOG_CSV, index=False)
     prop_log.to_csv(PROP_LOG_CSV, index=False)
+    # Kept with the bots' memory too: the learner reads it (before this step) to tune the
+    # PrizePicks safety margin from your real Prop Checker results.
+    prop_log.to_csv(MEMORY / "prop_log.csv", index=False)
 
     eligible = eligible_players(proj, inj)
     stat_models = pd.read_csv(OUTPUT / "stat_models.csv")

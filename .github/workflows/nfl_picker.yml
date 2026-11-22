@@ -9,6 +9,10 @@ on:
     - cron: '7,37 15-23 * * 0'         # Sundays every 30 min through the afternoon and evening
     - cron: '7 0 * * 1'                # Sunday night game
     - cron: '7,37 21-23 * * 1,4'       # Monday and Thursday evenings
+    # Late season and playoffs: Thanksgiving and Christmas day games, Black Friday, and Saturday
+    # games in December and January kick off from 12:30 pm ET, before any run above would
+    # place their slips (slips are placed within 4 hours of kickoff).
+    - cron: '7,37 14-20 * 11,12,1 4,5,6'
   workflow_dispatch:
 
 concurrency:

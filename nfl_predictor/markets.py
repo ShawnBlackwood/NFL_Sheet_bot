@@ -9,7 +9,6 @@ import json
 import re
 import unicodedata
 
-import numpy as np
 import pandas as pd
 
 from bot_predictor import load_residuals, over_prob
@@ -41,11 +40,20 @@ def norm_name(s: str) -> str:
     return re.sub(r"\b(jr|sr|ii|iii|iv|v)\b", "", s).strip().replace("  ", " ")
 
 
+MAX_PRICE_AGE_HOURS = 3  # older snapshots are ignored: their prices are no longer real
+
+
 def load_events():
+    """(fetched_at, events) from the latest Polymarket snapshot, or (None, []) if it is missing or stale."""
+    from datetime import datetime, timezone
     path = RAW / "polymarket.json.gz"
     if not path.exists():
         return None, []
     snap = json.load(gzip.open(path, "rt"))
+    age = datetime.now(timezone.utc) - datetime.fromisoformat(snap["fetched_at"])
+    if age.total_seconds() > MAX_PRICE_AGE_HOURS * 3600:
+        print(f"Markets: Polymarket snapshot is {age.total_seconds() / 3600:.1f} hours old; ignoring its prices")
+        return snap["fetched_at"], []
     return snap["fetched_at"], snap["events"]
 
 

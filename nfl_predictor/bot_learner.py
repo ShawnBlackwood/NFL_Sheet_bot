@@ -28,7 +28,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 import pandas as pd
 
-from config import CURRENT_SEASON, MEMORY, OUTPUT, POLYMARKET_MIN_LIQUIDITY, PRIZEPICKS_BREAKEVEN, PROCESSED, STAT_COLUMNS
+from config import CURRENT_SEASON, MEMORY, OUTPUT, POLYMARKET_MIN_LIQUIDITY, PROCESSED, STAT_COLUMNS
 
 ET = ZoneInfo("America/New_York")
 FILES = {"games": "game_predictions.csv.gz", "props": "prop_predictions.csv.gz", "markets": "market_bets.csv.gz"}
@@ -284,6 +284,8 @@ def grade(st):
                      usecols=["game_id", "player_id", "played"] + list(STAT_COLUMNS.values()))
     pg = pg[pg.played == True].drop_duplicates(["game_id", "player_id"]).set_index(["game_id", "player_id"])  # noqa: E712
     played = games.played.astype(bool)
+    # Player results need the stats file, which lands hours after the final score.
+    stats_final = games.stats_final.astype(bool) if "stats_final" in games else played
 
     gp = load("games")
     if len(gp):
@@ -294,7 +296,7 @@ def grade(st):
 
     pp = load("props")
     if len(pp):
-        fin = pp.game_id.map(played).fillna(False).astype(bool).values
+        fin = pp.game_id.map(stats_final).fillna(False).astype(bool).values
         idx = pd.MultiIndex.from_arrays([pp.game_id, pp.player_id])
         actual = np.full(len(pp), np.nan)
         for label, col in STAT_COLUMNS.items():
@@ -310,7 +312,7 @@ def grade(st):
     if len(mb):
         res = []
         for r in mb.itertuples():
-            fin = bool(played.get(r.game_id, False))
+            fin = bool((stats_final if r.s_type == "player" else played).get(r.game_id, False))
             if not fin:
                 res.append(np.nan)
                 continue
@@ -365,7 +367,8 @@ def update_decisions(st):
             if dec[key] != old:
                 notes.append(f"{key} {old:.3f} -> {dec[key]:.3f} (n={len(sub)}, ROI {roi:+.1%}, CLV {100 * clv:+.1f}c)")
     import picks as picks_mod
-    log_path = OUTPUT / "prop_log.csv"
+    # Saved with the memory by the publisher (data/output is fresh on every GitHub run).
+    log_path = next((p for p in (MEMORY / "prop_log.csv", OUTPUT / "prop_log.csv") if p.exists()), MEMORY / "prop_log.csv")
     frames = []
     if log_path.exists():
         pl = pd.read_csv(log_path, keep_default_na=False)

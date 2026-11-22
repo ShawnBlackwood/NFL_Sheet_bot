@@ -31,7 +31,7 @@ import pandas as pd
 
 from config import (CURRENT_SEASON, MAX_OPEN_EXPOSURE, MEMORY, OUTPUT, PICKER_BANKROLL, PP_FLEX, PP_POWER, UD_INSURED,
                     UD_STANDARD,
-                    PRIZEPICKS_BREAKEVEN, PROCESSED, RAW, RISK_GREEN_MIN, RISK_YELLOW_MIN, STAKE_PCT, STAT_COLUMNS)
+                    PRIZEPICKS_BREAKEVEN, PROCESSED, RISK_GREEN_MIN, RISK_YELLOW_MIN, STAKE_PCT, STAT_COLUMNS)
 
 LATEST = MEMORY / "latest"
 SLIPS_FILE = MEMORY / "picker_slips.csv.gz"
@@ -72,14 +72,10 @@ def load_csv(path, cols=None):
 # ----------------------------------------------------------------- legs
 def pm_prices() -> dict:
     """{(normalized player, stat, line): (bid, ask, liquidity, market_id)} for Polymarket O/U props."""
-    import gzip
-    from markets import norm_name
+    from markets import load_events, norm_name
     from picks import OU_TYPES
-    path = RAW / "polymarket.json.gz"
-    if not path.exists():
-        return {}
     out = {}
-    for ev in json.load(gzip.open(path, "rt"))["events"]:
+    for ev in load_events()[1]:  # empty if the snapshot is missing or stale
         if not ev.get("slug", "").endswith("player-props"):
             continue
         for m in ev.get("markets", []):
@@ -293,8 +289,11 @@ def ledger_add(ledger, when, platform, slip_id, kind, amount, note=""):
 def leg_results(legs, games, pg):
     """'HIT' / 'MISS' / 'VOID' (did not play or push) per leg, or None if not final yet."""
     out = []
+    # Wait for the player stats, not just the final score (they land hours later); settling
+    # earlier would read every leg as "did not play" and refund the slip.
+    final = games.stats_final if "stats_final" in games else games.played
     for l in legs:
-        if not bool(games.played.get(l["game_id"], False)):
+        if not bool(final.get(l["game_id"], False)):
             return None
         k = (l["game_id"], l["player_id"])
         if k not in pg.index:
