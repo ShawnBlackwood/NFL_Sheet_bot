@@ -385,7 +385,7 @@ def overview_tab(report, manifest, week, prop_log):
                                "they win with good closing prices."],
         ["", ""],
         ["Picker Slips", "Slips the Picker bot builds (2-6 picks, Power or Flex) with a risk grade: Green = 45%+ chance of "
-                         "profit, Yellow = 25-45%, Red = under 25%. Proposed early, placed within 4 hours of the first "
+                         "profit, Yellow = 25-45%, Red = under 25%. Proposed early, placed within 24 hours of the first "
                          "kickoff, then graded. A table: rows are colour coded by risk. The same slip is played on PrizePicks "
                          "(Power/Flex), Underdog (Standard/Insured, only when its payouts make it profitable on average) "
                          "and Polymarket (as single contracts)."],

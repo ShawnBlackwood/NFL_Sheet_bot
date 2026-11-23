@@ -52,7 +52,7 @@ NOTES = {
     "PrizePicks Max Payout $": "Payout if every pick hits.",
     "Underdog Expected Payout $": "Stake x expected return on Underdog.",
     "Polymarket Max Payout $": "Each contract pays $1 if its pick hits; this is the total if all of them hit.",
-    "Stake Note": "Planned = sized now, placed within 4 hours of kickoff. Skips are explained here.",
+    "Stake Note": "Planned = sized now, placed within 24 hours of kickoff. Skips are explained here.",
     "Polymarket Legs Available": "How many of the slip's picks have a Polymarket market to buy.",
     "Lines": "'Your board' = lines you pasted in Lines Inbox. 'Reference lines' = the bot's own lines (practice).",
     "Edge (pts)": "Fair % minus the price to buy, in percentage points, before fees.",
