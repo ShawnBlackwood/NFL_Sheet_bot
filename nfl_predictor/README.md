@@ -74,7 +74,7 @@ corrections, champion models, thresholds, and a change log. Run the workflow wit
 - **Picker Slips** is a Google Sheets table: Risk is a dropdown column and each row is shaded Green / Yellow / Red.
 - **Simulated accounts** start at `PICKER_BANKROLL` (repository variable, $50-$100, default $100).
   Stakes: Green 5%, Yellow 3%, Red 1.5% of the balance, with at most 25% open at once. Slips are placed
-  within 4 hours of the first kickoff. PrizePicks: one entry at standard payouts (`PP_POWER`, `PP_FLEX`
+  within 24 hours of the first kickoff. PrizePicks: one entry at standard payouts (`PP_POWER`, `PP_FLEX`
   in `config.py`; a player who does not play is removed and the slip pays at the smaller size). Polymarket:
   no parlays, so the stake is split across each leg's contract at the nearest listed line, at the ask.
 - **Picker Account** tracks balance, ROI, total and biggest losses, the largest drop from a peak, and results by risk level.

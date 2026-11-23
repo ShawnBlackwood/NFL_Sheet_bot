@@ -10,7 +10,7 @@ Each run:
      team so picks are not correlated, with positive expected value only.
   3. Grade risk by the chance the slip returns more than its stake:
        Green (Safe) >= 45%, Yellow (Moderate) 25-45%, Red (High) < 25%.
-  4. Play like a user: slips are proposed early and placed (locked) within 4 hours of the
+  4. Play like a user: slips are proposed early and placed (locked) within 24 hours of the
      first leg's kickoff, staked as a share of the current balance (Green 5%, Yellow 3%,
      Red 1.5%; at most 25% of the balance open at once). Each slip is played on:
        PrizePicks  one entry at standard payouts (a player who doesn't play is removed and
@@ -38,7 +38,10 @@ SLIPS_FILE = MEMORY / "picker_slips.csv.gz"
 LEDGER_FILE = MEMORY / "picker_ledger.csv.gz"
 INBOX_TAB, SLIPS_TAB, ACCOUNT_TAB, LEGS_TAB = "Lines Inbox", "Picker Slips", "Picker Account", "Picker Legs"
 LOCAL_INBOX = OUTPUT.parent / "lines_inbox.csv"   # used when running without Google Sheets
-PLACE_WINDOW = timedelta(hours=4)
+# Slips lock in on the first run inside this window before kickoff. It was 4 hours, but GitHub's
+# scheduled runs are late and often skipped (Week 11: none ran on Sunday morning, so the 1 pm slips
+# were never placed); 24 hours means the daily run always catches them.
+PLACE_WINDOW = timedelta(hours=24)
 POOL_SIZE = 12       # best legs considered for slips
 MAX_SLIPS = 6        # per slate, like a disciplined user
 LEG_REUSE = 2        # a leg can appear in at most two slips
@@ -276,7 +279,7 @@ def plan_stakes(slips, ledger):
         used["Polymarket"] += cost
         slips.loc[i, ["pp_stake", "ud_stake", "pm_cost", "pm_basket", "pm_coverage", "stake_note"]] = [
             pp, ud, cost, json.dumps(basket), f"{len(basket)}/{len(legs_i)} legs",
-            "; ".join(["planned: placed within 4 hours of kickoff"] + notes)]
+            "; ".join(["planned: placed within 24 hours of kickoff"] + notes)]
     return slips
 
 
@@ -502,7 +505,7 @@ def account_tab(slips, ledger) -> pd.DataFrame:
     planned = slips[slips.status == "proposed"] if len(slips) else slips
     add("Account", "Planned for proposed slips $",
         [round(float(planned[COST[p]].fillna(0).sum()), 2) if len(planned) and COST[p] in planned else 0.0
-         for p in PLATFORMS], "taken from the bank when each slip is placed (4 hours before kickoff)")
+         for p in PLATFORMS], "taken from the bank when each slip is placed (within 24 hours of kickoff)")
     add("Results", "Total staked $", each("staked"))
     add("Results", "Total returned $", each("returned"))
     add("Results", "ROI on settled slips", [round((stats[p]["returned"] - stats[p]["settled_staked"]) / stats[p]["settled_staked"], 3)
