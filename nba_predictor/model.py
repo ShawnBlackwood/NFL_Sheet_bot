@@ -11,7 +11,7 @@ import pandas as pd
 from sklearn.ensemble import HistGradientBoostingRegressor
 
 from config import COUNT_STATS, CURRENT_SEASON, MIN_ROTATION_MINUTES, PROCESSED, STATS
-from distributions import choose_dispersion, quantile
+from core.distributions import choose_dispersion, quantile
 
 GBM = dict(max_depth=3, learning_rate=0.05, max_iter=300, min_samples_leaf=25, l2_regularization=1.0, random_state=7)
 FORM_STATS = ["min", "pts", "reb", "ast", "tpm", "stl", "blk", "tov", "fga", "fta", "starter", "pra"]

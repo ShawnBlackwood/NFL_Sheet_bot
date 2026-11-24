@@ -10,12 +10,13 @@ import json
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import requests
 
-from config import CURRENT_SEASON, ESPN, POLYMARKET_EVENTS, POLYMARKET_SERIES, RAW, SEASONS
+from config import CURRENT_SEASON, ESPN, RAW, SEASONS
+from core.polymarket import SERIES, fetch_events, save_snapshot
 
 ET = ZoneInfo("America/New_York")
 s = requests.Session()
@@ -155,15 +156,8 @@ def collect_injuries():
 
 
 def collect_polymarket():
-    events, offset = [], 0
-    while True:
-        page = get(POLYMARKET_EVENTS, {"series_id": POLYMARKET_SERIES, "closed": "false", "limit": 50, "offset": offset})
-        events += page or []
-        if not page or len(page) < 50:
-            break
-        offset += 50
-    with gzip.open(RAW / "polymarket.json.gz", "wt") as f:
-        json.dump({"fetched_at": datetime.now(timezone.utc).isoformat(), "events": events}, f)
+    events = fetch_events(SERIES["nba"], s)
+    save_snapshot(RAW / "polymarket.json.gz", events)
     print(f"Collector: {len(events)} open Polymarket NBA events")
 
 

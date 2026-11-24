@@ -1,8 +1,4 @@
 """Compare the model's projections with live Polymarket NBA player-prop prices (before fees)."""
-import gzip
-import json
-import re
-import unicodedata
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -10,32 +6,21 @@ import numpy as np
 import pandas as pd
 
 from config import POLYMARKET_PROPS, RAW, STATS
-from distributions import over_prob
+from core.distributions import over_prob
+from core.polymarket import load_snapshot, norm_name
 
 ET = ZoneInfo("America/New_York")
-MAX_PRICE_AGE_HOURS = 3
 MIN_LIQUIDITY = 100       # thinner markets have placeholder-like prices
 MAX_TRUSTED_EDGE = 8      # same lesson as the NFL bots: bigger gaps vs the market are usually model error
 
 
-def norm_name(s: str) -> str:
-    s = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode().lower()
-    s = re.sub(r"[^a-z ]", "", s)
-    return re.sub(r"\b(jr|sr|ii|iii|iv|v)\b", "", s).strip().replace("  ", " ")
-
-
 def polymarket_props():
     """Open player-prop markets: name, stat, line, price to buy Over (ask) and Under (1 - bid), ET game date."""
-    path = RAW / "polymarket.json.gz"
-    if not path.exists():
-        return pd.DataFrame(), None
-    snap = json.load(gzip.open(path, "rt"))
-    age = (datetime.now(ET) - datetime.fromisoformat(snap["fetched_at"])).total_seconds() / 3600
-    if age > MAX_PRICE_AGE_HOURS:
-        print(f"Props: Polymarket snapshot is {age:.1f} hours old; ignoring its prices")
-        return pd.DataFrame(), snap["fetched_at"]
+    fetched_at, events = load_snapshot(RAW / "polymarket.json.gz")  # empty if missing or older than 3 hours
+    if not events:
+        return pd.DataFrame(), fetched_at
     rows = []
-    for ev in snap["events"]:
+    for ev in events:
         for m in ev.get("markets", []):
             stat = POLYMARKET_PROPS.get(m.get("sportsMarketType"))
             if not stat or m.get("closed") or not m.get("acceptingOrders", True):
@@ -48,7 +33,7 @@ def polymarket_props():
                          "stat": stat, "line": float(m["line"]), "over_price": float(ask), "under_price": float(1 - bid),
                          "date": start.date().isoformat(), "start_et": start.strftime("%a %-I:%M %p"),
                          "liquidity": round(m["liquidityNum"]) if m.get("liquidityNum") is not None else None, "volume": m.get("volumeNum")})
-    return pd.DataFrame(rows), snap["fetched_at"]
+    return pd.DataFrame(rows), fetched_at
 
 
 def edges(proj: pd.DataFrame, dists: dict, injuries: pd.DataFrame) -> pd.DataFrame:
