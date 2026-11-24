@@ -5,6 +5,7 @@
 import json
 import pickle
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 from openpyxl.formatting.rule import ColorScaleRule, FormulaRule
@@ -16,6 +17,7 @@ import model
 import props
 from config import CURRENT_SEASON, OUTPUT, PROCESSED, RAW
 
+ET = ZoneInfo("America/New_York")
 NAVY, BAND = "13294B", "F3F5F9"
 GREEN, RED, AMBER = "D9F0DC", "FADBDB", "FFF0C7"
 
@@ -38,7 +40,12 @@ def projections_tab(proj, injuries):
         "Pts+Rebs+Asts": d.pra.round(1), "PRA 10th": d.pra_p10.round(1), "PRA 90th": d.pra_p90.round(1),
         "Pts+Rebs": d.pr.round(1), "Pts+Asts": d.pa.round(1), "Rebs+Asts": d.ra.round(1),
     })
-    return out.sort_values(["Date", "Team", "Min (recent)"], ascending=[True, True, False]).reset_index(drop=True)
+    tip = {g["game_id"]: g["start_utc"] for g in json.loads((RAW / "upcoming.json").read_text())}
+    out["Tip (ET)"] = [datetime.fromisoformat(tip[str(g)].replace("Z", "+00:00")).astimezone(ET).strftime("%a %-I:%M %p") if str(g) in tip else ""
+                       for g in d.game_id]
+    out["_tip"] = [tip.get(str(g), "") for g in d.game_id]
+    out = out.sort_values(["_tip", "Team", "Min (recent)"], ascending=[True, True, False]).drop(columns="_tip")  # games in start order
+    return out.reset_index(drop=True)
 
 
 def games_tab():
@@ -77,6 +84,13 @@ def overview_tab(bt):
                              "once recent minutes are known, rest adds almost nothing in the NBA. It stays in as context, and the "
                              "Player Projections tab shows each player's rest."],
         ["", ""],
+        ["Likely Overs", "Overs the bot expects to hit (anchored chance 60%+), in the order the games start; 'Good price?' says whether an edge is left after the price. Rebounds, "
+                         "assists, threes, steals, turnovers and Stocks overs at lines below the projection held up in the back-test; Points "
+                         "overs rarely reach 60% because a scorer's night varies by about 6 points."],
+        ["Calibration", "Over chances are passed through a symmetric calibration fitted on last season's ladders of lines (Under is 1 - Over, so "
+                        "no side is favoured); it only nudges chances (never rewrites them) and tightened held-out Brier scores slightly. On held-out games the model slightly OVER-rates "
+                        "overs near an even line (points, rebounds, assists), so those are treated cautiously."],
+        ["Props order", "Props and projections are listed in the order the games start, best anchored edge first within each tip time."],
         ["Player Projections", "Every rotation player in the next 3 days of games: projected line for each stat, "
                                "10th-90th percentile ranges for points and Pts+Rebs+Asts, rest, back-to-back, injury report."],
         ["Props vs Polymarket", "Each live Polymarket prop (points, rebounds, assists, threes, steals, blocks) with the bot's chance, the price and "
@@ -151,7 +165,9 @@ def build_tabs():
     proj = model.project(p, dists)
     proj.to_csv(OUTPUT / "projections.csv", index=False)
     injuries = pd.DataFrame(json.loads((RAW / "injuries.json").read_text()))
-    tabs = {"Overview": overview_tab(bt), "Props vs Polymarket": props.edges(proj, dists, injuries),
+    edges = props.edges(proj, dists, injuries)
+    tabs = {"Overview": overview_tab(bt), "Props vs Polymarket": edges.drop(columns="tip_utc") if len(edges) else edges,
+            "Likely Overs": props.likely_overs(edges),
             "Player Projections": projections_tab(proj, injuries), "Games": games_tab(), "Backtest": backtest_tab(bt),
             "Model Comparison": models_tab(bt, mc)}
     if tabs["Props vs Polymarket"].empty:

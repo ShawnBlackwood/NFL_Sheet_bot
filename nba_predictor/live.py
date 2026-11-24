@@ -255,7 +255,7 @@ def leg_results(legs, final, act):
 def legs_tab(legs) -> pd.DataFrame:
     if legs is None or legs.empty:
         return pd.DataFrame({"Note": ["No legs scored yet"]})
-    l = legs.sort_values("p", ascending=False)
+    l = legs.sort_values(["kickoff", "p"], ascending=[True, False])  # in the order the games start
     return pd.DataFrame({
         "Player": l.player, "Team": l.team, "Opp": l.opp, "Stat": l.stat.map(STATS), "Line": l.line, "Pick": l.pick,
         "Chance %": (100 * l.p).round(1), "Projection": l.projection.round(1), "Line Source": l.source,
@@ -285,10 +285,10 @@ def run_picker(proj, dists, injuries, inbox, stamp):
 
 # ------------------------------------------------------------------ sheets
 styling.configure(
-    tab_colors={**{t: styling.rgb(0.16, 0.45, 0.82) for t in ("Props vs Polymarket", "Picker Slips")},
+    tab_colors={**{t: styling.rgb(0.16, 0.45, 0.82) for t in ("Props vs Polymarket", "Likely Overs", "Picker Slips")},
                 **{t: styling.rgb(0.93, 0.55, 0.13) for t in ("Player Projections", "Games")},
                 **{t: styling.rgb(0.45, 0.47, 0.52) for t in ("Overview", "Backtest", "Prop Accuracy", "Model Comparison", "CLV Report")}},
-    frozen_cols={"Player Projections": 1, "Props vs Polymarket": 1, "Picker Slips": 2, "Picker Account": 2,
+    frozen_cols={"Player Projections": 1, "Props vs Polymarket": 1, "Likely Overs": 1, "Picker Slips": 2, "Picker Account": 2,
                  "Picker Legs": 1})
 
 
@@ -297,7 +297,7 @@ def publish_sheet(analysis, picker_tabs):
     sh = gsheets.open_sheet(SPREADSHEET_ID)
     tabs = {**analysis, **picker_tabs}
     write_picker_tabs(sh, tabs, INBOX_TAB, INBOX_COLS, SLIPS_TAB, list(STATS.values()))
-    order = ["Overview", "Props vs Polymarket", "Player Projections", "Games", SLIPS_TAB, ACCOUNT_TAB, LEGS_TAB,
+    order = ["Overview", "Props vs Polymarket", "Likely Overs", "Player Projections", "Games", SLIPS_TAB, ACCOUNT_TAB, LEGS_TAB,
              ACCURACY_TAB, "CLV Report", "Backtest", "Model Comparison", INBOX_TAB]
     ids = {ws.title: ws.id for ws in sh.worksheets()}
     sh.batch_update({"requests": [{"updateSheetProperties": {"properties": {"sheetId": ids[n], "index": i},
