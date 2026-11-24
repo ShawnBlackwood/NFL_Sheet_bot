@@ -356,11 +356,15 @@ RISK_COLORS = {"Green": ((0.72, 0.88, 0.74), (0.91, 0.96, 0.91)),
 
 def drop_table_and_rules(sh, sheet_id):
     """Requests that remove the Slips table and its colour rules so they can be rebuilt to fit."""
-    meta = sh.fetch_sheet_metadata({"fields": "sheets(properties.sheetId,tables.tableId,conditionalFormats)"})
+    meta = sh.fetch_sheet_metadata({"fields": "sheets(properties.sheetId,tables.tableId,conditionalFormats,"
+                                              "bandedRanges.bandedRangeId)"})
     sheet = next((x for x in meta.get("sheets", []) if x["properties"]["sheetId"] == sheet_id), {})
     # Rules first: deleting a table also removes the rules inside it, so the other order fails.
     req = [{"deleteConditionalFormatRule": {"sheetId": sheet_id, "index": 0}}
            for _ in sheet.get("conditionalFormats", [])]
+    if not sheet.get("tables"):
+        # No table yet (the tab held a one-line note): drop its row banding, which Sheets will not allow under a table.
+        req += [{"deleteBanding": {"bandedRangeId": b["bandedRangeId"]}} for b in sheet.get("bandedRanges", [])]
     return req + [{"deleteTable": {"tableId": t["tableId"]}} for t in sheet.get("tables", [])]
 
 
