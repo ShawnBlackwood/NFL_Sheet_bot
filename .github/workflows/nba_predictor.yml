@@ -19,7 +19,7 @@ permissions:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 90
     env:
       NBA_MEMORY_DIR: ${{ github.workspace }}/model-memory
       NBA_SPREADSHEET_ID: ${{ vars.NBA_SPREADSHEET_ID || '1kOyZuFEC84Ed3kIoeutvJZknbcl0TuANyQS0ZUj3sB4' }}

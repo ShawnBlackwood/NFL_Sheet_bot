@@ -70,6 +70,9 @@ def overview_tab(bt):
                           f"because their usage moves to the players who stay. It improved projections by {bt.teammate_gain_pct.mean():.1f}% on average "
                           f"(Points {bt[bt.stat == 'Points'].teammate_gain_pct.iloc[0]:.1f}%, Assists {bt[bt.stat == 'Assists'].teammate_gain_pct.iloc[0]:.1f}%) and is the "
                           "biggest single gain after recent form. Past games use who actually played; upcoming games use the injury report (Out)."],
+        ["Same-opponent history", f"Each player's average over his last 5 games against tonight's opponent (and its gap from his current form) is a model input. "
+                                  f"Back-test effect: {bt.opp_history_gain_pct.mean():+.2f}% on average (range {bt.opp_history_gain_pct.min():+.2f}% to {bt.opp_history_gain_pct.max():+.2f}%), "
+                                  "i.e. no real signal: five-game samples against one team are mostly noise once recent form is known. Kept as context, not relied on."],
         ["Rest as a factor", f"Adding rest days, back-to-backs and games missed improved projections by only {bt.rest_gain_pct.mean():.2f}% on average: "
                              "once recent minutes are known, rest adds almost nothing in the NBA. It stays in as context, and the "
                              "Player Projections tab shows each player's rest."],
@@ -100,7 +103,7 @@ def backtest_tab(bt):
     return pd.DataFrame({
         "Stat": bt.stat, "Used": bt.source, "Learner": bt.method, "Games": bt.games, "Avg Miss (model)": bt.mae_model.round(2),
         "Avg Miss (recent avg)": bt.mae_recent_average.round(2), "Better by %": bt.gain_pct.round(1),
-        "Inside 80% Range": (100 * bt.inside_80pct_range).round(0), "Rest Features Added %": bt.rest_gain_pct.round(2), "Teammates-Out Added %": bt.teammate_gain_pct.round(2),
+        "Inside 80% Range": (100 * bt.inside_80pct_range).round(0), "Rest Features Added %": bt.rest_gain_pct.round(2), "Teammates-Out Added %": bt.teammate_gain_pct.round(2), "Same-Opponent History Added %": bt.opp_history_gain_pct.round(2),
         "Confident Picks (58%+)": bt.confident_picks, "Confident Hit Rate %": (100 * bt.confident_hit_rate).round(1),
     })
 
