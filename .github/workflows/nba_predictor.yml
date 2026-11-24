@@ -66,6 +66,8 @@ jobs:
           service_account: ${{ vars.GCP_SERVICE_ACCOUNT || 'nfl-sheets-bot@nfl-predictor-515117.iam.gserviceaccount.com' }}
 
       - name: Collect, compile, back-test
+        env:
+          NBA_REUSE_BACKTEST: ${{ github.event.schedule == '17 12 * * *' && '0' || '1' }}
         run: python run_all.py
 
       - name: Log, grade, Picker, publish

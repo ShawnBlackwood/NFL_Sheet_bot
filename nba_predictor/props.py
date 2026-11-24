@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 
 from config import POLYMARKET_PROPS, RAW, STATS
-from core.distributions import over_prob
+from sim import Chances
 from core.polymarket import load_snapshot, norm_name
 
 ET = ZoneInfo("America/New_York")
@@ -41,6 +41,7 @@ def edges(proj: pd.DataFrame, dists: dict, injuries: pd.DataFrame) -> pd.DataFra
     if pm.empty:
         return pd.DataFrame()
     proj = proj.assign(key=proj.player.map(norm_name))
+    chances = Chances(proj, dists)
     out = []
     for r in pm.itertuples():
         hit = proj[(proj.key == r.key) & (proj.date == r.date)]
@@ -48,12 +49,12 @@ def edges(proj: pd.DataFrame, dists: dict, injuries: pd.DataFrame) -> pd.DataFra
             continue
         p = hit.iloc[0]
         disp, use_model = dists[r.stat]
-        p_over = float(over_prob(p[f"{r.stat}_dist"], p[f"{r.stat}_center"], p[f"{r.stat}_scale"], r.line))
+        p_over = chances.over(hit.index[0], r.stat, r.line)
         for side, prob, price in (("Over", p_over, r.over_price), ("Under", 1 - p_over, r.under_price)):
             out.append({"Player": p.player, "Team": p.team, "Opp": p.opp, "Date": r.date, "Tip (ET)": r.start_et,
                         "Stat": STATS[r.stat], "Line": r.line, "Side": side, "Bot Chance %": round(100 * prob, 1),
                         "Price ¢": round(100 * price, 1), "Edge (pts)": round(100 * (prob - price), 1),
-                        "Projection": round(float(p[r.stat]), 1), "Source": "model" if use_model else "recent average",
+                        "Projection": round(float(p[r.stat]), 1), "Source": dists["_methods"][r.stat] if use_model else "recent average",
                         "Liquidity $": r.liquidity, "player_id": p.player_id})
     df = pd.DataFrame(out)
     if df.empty:
