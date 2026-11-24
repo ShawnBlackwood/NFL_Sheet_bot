@@ -24,6 +24,7 @@ jobs:
       NHL_MEMORY_DIR: ${{ github.workspace }}/model-memory
       NHL_SPREADSHEET_ID: ${{ vars.NHL_SPREADSHEET_ID || '14crtlbzYm-NRGX_4mk03nMku5XOYd4KH3qEb0_rWUjo' }}
       PICKER_BANKROLL: ${{ vars.PICKER_BANKROLL || '100' }}
+      ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}   # optional: player prop lines across books (The Odds API)
     defaults:
       run:
         working-directory: nhl_predictor
