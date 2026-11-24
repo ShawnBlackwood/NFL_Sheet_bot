@@ -15,7 +15,7 @@ import odds
 import publish
 from config import CURRENT_SEASON, MEMORY, OUTPUT, PROCESSED, RAW, SPREADSHEET_ID, STATS
 from core import gsheets, styling
-from core.market import clv_table, weight
+from core.market import blend, clv_table, read_weight, weight
 from core.polymarket import norm_name
 from core.slips import (INBOX_COLS, LEDGER_COLS, PLATFORMS, account_tab, balance, build_slips, ensure_columns, load_csv,
                         place_proposals, refresh_proposals, settle as settle_slips, slips_tab, write_picker_tabs)
@@ -195,7 +195,7 @@ def score_legs(proj, dists, inbox, tips) -> pd.DataFrame:
         if not stat or hit.empty or hit.iloc[0][stat] != hit.iloc[0][stat]:
             continue
         p = hit.iloc[0]
-        p_over = ch.over(p.name, stat, line)
+        p_over = float(blend(ch.over(p.name, stat, line), 0.5, read_weight(MEMORY / "market_weight.json")))  # anchored to an even line
         pick = "OVER" if p_over >= 0.5 else "UNDER"
         rows.append({"game_id": str(p.game_id), "kickoff": tips.get(str(p.game_id), p.date + " 19:00"),
                      "player_id": str(p.player_id), "player": p["name"], "team": p.team, "opp": p.opp, "stat": stat,

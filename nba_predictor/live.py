@@ -17,7 +17,7 @@ import props
 import publish
 from config import CURRENT_SEASON, MEMORY, OUTPUT, PROCESSED, RAW, SPREADSHEET_ID, STATS
 from core import gsheets, styling
-from core.market import clv_table, weight
+from core.market import blend, clv_table, read_weight, weight
 from sim import Chances
 from core.polymarket import norm_name
 from core.slips import (INBOX_COLS, LEDGER_COLS, PLATFORMS, account_tab, balance, build_slips, ensure_columns,
@@ -182,8 +182,13 @@ def score_legs(proj, dists, inbox, tips, injuries) -> pd.DataFrame:
     chances = Chances(proj, dists)
     rows = []
 
+    w = read_weight(MEMORY / "market_weight.json")
+
     def leg(p, stat, line, source, pm_row):
         p_over = chances.over(p.name, stat, line)
+        # Slips multiply leg chances, so overconfidence compounds: anchor each leg to the market (or to an even line).
+        mid = (pm_row.over_price + 1 - pm_row.under_price) / 2 if pm_row is not None else 0.5
+        p_over = float(blend(p_over, mid, w))
         pick = "OVER" if p_over >= 0.5 else "UNDER"
         price = np.nan
         if pm_row is not None:

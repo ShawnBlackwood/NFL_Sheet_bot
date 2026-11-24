@@ -70,14 +70,21 @@ def score_legs(dists: pd.DataFrame, inbox: pd.DataFrame, pp_margin: float) -> pd
     pm = pm_prices()
     rows = []
 
+    from bot_learner import state
+    from core.market import DEFAULT_W, blend
+    w = state()["decisions"].get("market_weight", DEFAULT_W)
+
     def add(r, line, source, note=""):
-        p_over = float(over_prob(r.dist, r.center, r.scale, line))
-        pick = "OVER" if p_over >= 0.5 else "UNDER"
-        p = max(p_over, 1 - p_over)
         # Polymarket: same player, stat and side, at the nearest listed line (what a user would buy).
         rungs = [(abs(k[2] - line), k[2], v) for k, v in pm.items() if k[0] == norm_name(r.player) and k[1] == r.stat]
         rungs = [x for x in rungs if x[0] <= max(1.0, 0.15 * line)]
         pm_line, q = (min(rungs)[1], min(rungs)[2]) if rungs else (np.nan, None)
+        # Slips multiply leg chances, so overconfidence compounds: anchor each leg to the market's midpoint at the same line,
+        # or to an even chance when there is no price at exactly this line (a board line is set near even odds).
+        mid = (q[0] + q[1]) / 2 if q and pm_line == float(line) else 0.5
+        p_over = float(blend(float(over_prob(r.dist, r.center, r.scale, line)), mid, w))
+        pick = "OVER" if p_over >= 0.5 else "UNDER"
+        p = max(p_over, 1 - p_over)
         price = (q[1] if pick == "OVER" else 1 - q[0]) if q else np.nan
         rows.append({"game_id": r.game_id, "kickoff": games.kickoff.get(r.game_id, ""), "player_id": r.player_id,
                      "player": r.player, "team": r.team, "opp": r.opp, "stat": r.stat, "line": float(line),
