@@ -4,15 +4,14 @@ For every open NFL market with a real two-sided order book, works out the model'
 probability for each side, the price to buy that side (best ask), and the edge
 (model probability minus price). Edges are before Polymarket fees.
 """
-import gzip
 import json
 import re
-import unicodedata
 
 import pandas as pd
 
 from bot_predictor import load_residuals, over_prob
 from config import POLYMARKET_MIN_LIQUIDITY, RAW
+from core.polymarket import load_snapshot, norm_name  # noqa: F401
 
 NICKNAMES = {
     "Cardinals": "ARI", "Falcons": "ATL", "Ravens": "BAL", "Bills": "BUF", "Panthers": "CAR", "Bears": "CHI",
@@ -34,35 +33,17 @@ PROP_MIN_LIQUIDITY = 100
 GAME_PRICE_RANGE = (0.10, 0.90)
 
 
-def norm_name(s: str) -> str:
-    s = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode().lower()
-    s = re.sub(r"[^a-z ]", "", s)
-    return re.sub(r"\b(jr|sr|ii|iii|iv|v)\b", "", s).strip().replace("  ", " ")
-
-
-MAX_PRICE_AGE_HOURS = 3  # older snapshots are ignored: their prices are no longer real
-
-
-def load_events():
-    """(fetched_at, events) from the latest Polymarket snapshot, or (None, []) if it is missing or stale."""
-    from datetime import datetime, timezone
-    path = RAW / "polymarket.json.gz"
-    if not path.exists():
-        return None, []
-    snap = json.load(gzip.open(path, "rt"))
-    age = datetime.now(timezone.utc) - datetime.fromisoformat(snap["fetched_at"])
-    if age.total_seconds() > MAX_PRICE_AGE_HOURS * 3600:
-        print(f"Markets: Polymarket snapshot is {age.total_seconds() / 3600:.1f} hours old; ignoring its prices")
-        return snap["fetched_at"], []
-    return snap["fetched_at"], snap["events"]
-
-
 def quotes(m):
     """Price to buy side 1 and side 2, from the order book."""
     bid, ask = m.get("bestBid"), m.get("bestAsk")
     if bid is None or ask is None or not m.get("acceptingOrders", True) or m.get("closed"):
         return None
     return float(ask), float(1 - bid)
+
+
+def load_events():
+    """(fetched_at, events) from the latest Polymarket snapshot, or (None, []) if it is missing or stale."""
+    return load_snapshot(RAW / "polymarket.json.gz")
 
 
 def polymarket_edges(games: pd.DataFrame, dists: pd.DataFrame) -> pd.DataFrame:

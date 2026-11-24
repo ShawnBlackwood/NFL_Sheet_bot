@@ -9,7 +9,6 @@ Efficiency: downloads run in parallel; completed seasons are only re-fetched onc
 week (nflverse occasionally corrects old stats), while the current season, the
 schedule and market prices are refreshed on every run.
 """
-import gzip
 import json
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -17,7 +16,8 @@ from datetime import datetime, timezone
 
 import requests
 
-from config import CURRENT_SEASON, POLYMARKET_EVENTS, RAW, SEASONS, SOURCES
+from config import CURRENT_SEASON, RAW, SEASONS, SOURCES
+from core.polymarket import SERIES, fetch_events, save_snapshot
 
 STALE_AFTER = 7 * 24 * 3600  # seconds before a completed season is refreshed
 session = requests.Session()
@@ -57,19 +57,8 @@ def job(name, season, url):
 
 def collect_polymarket() -> int:
     """Open NFL game events with all their markets (paged; the API serves pages gzip-compressed)."""
-    events, offset = [], 0
-    while True:
-        r = session.get(POLYMARKET_EVENTS, params={"series_id": 12185, "closed": "false", "limit": 50,
-                                                   "offset": offset}, timeout=60)
-        r.raise_for_status()
-        page = r.json()
-        events += page
-        if len(page) < 50:
-            break
-        offset += 50
-    snapshot = {"fetched_at": datetime.now(timezone.utc).isoformat(), "events": events}
-    with gzip.open(RAW / "polymarket.json.gz", "wt") as f:
-        json.dump(snapshot, f)
+    events = fetch_events(SERIES["nfl"], session)
+    save_snapshot(RAW / "polymarket.json.gz", events)
     return len(events)
 
 

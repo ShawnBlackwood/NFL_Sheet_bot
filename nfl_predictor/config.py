@@ -1,9 +1,11 @@
 """Shared settings for the NFL matchup predictor bots."""
 import os
+import sys
 from datetime import date
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT.parent))  # the shared `core` package lives at the repository root
 DATA = ROOT / "data"
 RAW = DATA / "raw"
 PROCESSED = DATA / "processed"
@@ -40,10 +42,6 @@ POLYMARKET_EVENTS = "https://gamma-api.polymarket.com/events"
 # thin markets show placeholder 50/50 prices that are not real.
 POLYMARKET_MIN_LIQUIDITY = float(os.environ.get("POLYMARKET_MIN_LIQUIDITY", 2000))
 
-# PrizePicks per-leg break-even win rates (from their standard payout tables).
-PRIZEPICKS_BREAKEVEN = {"2-pick Power (3x)": 0.577, "3-pick Power (5x)": 0.585,
-                        "5-pick Flex": 0.542, "6-pick Flex": 0.542}
-
 SKILL_POSITIONS = ["QB", "RB", "WR", "TE"]
 
 # Google Sheets output (optional — an .xlsx file is always written too).
@@ -60,16 +58,6 @@ STAT_COLUMNS = {
 }
 
 # ------------------------------------------------------------------ Picker bot
-# Simulated starting balance for each platform account (clamped to $50-$100).
-PICKER_BANKROLL = float(min(max(float(os.environ.get("PICKER_BANKROLL", 100)), 50), 100))
-# PrizePicks standard payout multipliers (vary by state and over time; update here if yours differ).
-PP_POWER = {2: 3.0, 3: 5.0, 4: 10.0, 5: 20.0, 6: 37.5}
-PP_FLEX = {3: {3: 2.25, 2: 1.25}, 4: {4: 5.0, 3: 1.5}, 5: {5: 10.0, 4: 2.0, 3: 0.4}, 6: {6: 25.0, 5: 2.0, 4: 0.4}}
-# Risk grade from the chance a slip returns more than its stake.
-RISK_GREEN_MIN, RISK_YELLOW_MIN = 0.45, 0.25
-STAKE_PCT = {"Green": 0.05, "Yellow": 0.03, "Red": 0.015}
-MAX_OPEN_EXPOSURE = 0.25  # never more than 25% of the balance riding at once
-# Underdog Fantasy pick'em multipliers (standard published payouts; Underdog also adjusts some
-# individual picks up or down, which can't be modelled here, so treat results as approximate).
-UD_STANDARD = {2: 3.0, 3: 6.0, 4: 10.0, 5: 20.0, 6: 40.0}
-UD_INSURED = {3: {3: 3.0, 2: 1.0}, 4: {4: 6.0, 3: 1.5}, 5: {5: 10.0, 4: 2.5}, 6: {6: 25.0, 5: 2.6}}
+# Payout tables, stakes, risk grades and the simulated bankroll are shared by every sport: see core/slips.py.
+from core.slips import (MAX_OPEN_EXPOSURE, PICKER_BANKROLL, PP_FLEX, PP_POWER, PRIZEPICKS_BREAKEVEN,  # noqa: E402,F401
+                        RISK_GREEN_MIN, RISK_YELLOW_MIN, STAKE_PCT, UD_INSURED, UD_STANDARD)
