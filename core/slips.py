@@ -522,7 +522,7 @@ def write_picker_tabs(sh, tabs, inbox_tab, inbox_cols, slips_tab_name, stat_choi
         {"range": f"'{n}'!A1", "values": [list(df.columns)] + clean(S.blank_repeats(n, df))}
         for n, df in tabs.items()]})
     slips_df = tabs[slips_tab_name]
-    is_table = len(slips_df) > 0
+    is_table = len(slips_df) > 0 and "Risk" in slips_df.columns  # an empty slate is a one-line note, not a table
     if is_table:
         sh.batch_update({"requests": slips_table_requests(existing[slips_tab_name].id, slips_df)})
     meta = S.sheet_metadata(sh)
