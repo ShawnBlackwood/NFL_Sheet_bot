@@ -65,4 +65,5 @@ def edges(pred: pd.DataFrame) -> pd.DataFrame:
     df = df[df["Price ¢"].between(5, 95) & (df["Liquidity $"].fillna(0) >= MIN_LIQUIDITY)]
     df["Note"] = ["Raw gap over 8 points: more often a model miss than an opportunity" if e > MAX_TRUSTED_EDGE else ""
                   for e in df["Raw Edge (pts)"]]
-    return df.sort_values("Edge (pts)", ascending=False).reset_index(drop=True)
+    # In the order the games start (soonest first), best anchored edge first within each game time.
+    return df.sort_values(["tip_utc", "Edge (pts)"], ascending=[True, False]).reset_index(drop=True)

@@ -27,6 +27,8 @@ import numpy as np
 import pandas as pd
 
 from config import CURRENT_SEASON, MEMORY, OUTPUT, PRIZEPICKS_BREAKEVEN, PROCESSED, STAT_COLUMNS
+import core.feedback as feedback  # noqa: E402
+import core.slips as core_slips  # noqa: E402
 from core.slips import (INBOX_COLS, LEDGER_COLS, PLATFORMS, account_tab, balance, build_slips, ensure_columns,  # noqa: F401
                         load_csv, place_proposals, refresh_proposals, settle as settle_slips, slips_tab,
                         write_picker_tabs)
@@ -34,6 +36,7 @@ from core.slips import (INBOX_COLS, LEDGER_COLS, PLATFORMS, account_tab, balance
 LATEST = MEMORY / "latest"
 SLIPS_FILE = MEMORY / "picker_slips.csv.gz"
 LEDGER_FILE = MEMORY / "picker_ledger.csv.gz"
+FEEDBACK_FILE = MEMORY / "picker_feedback.json"
 INBOX_TAB, SLIPS_TAB, ACCOUNT_TAB, LEGS_TAB = "Lines Inbox", "Picker Slips", "Picker Account", "Picker Legs"
 LOCAL_INBOX = OUTPUT.parent / "lines_inbox.csv"   # used when running without Google Sheets
 
@@ -59,7 +62,24 @@ def pm_prices() -> dict:
     return out
 
 
-def score_legs(dists: pd.DataFrame, inbox: pd.DataFrame, pp_margin: float) -> pd.DataFrame:
+def build_feedback(slips) -> dict:
+    """What the graded record tells the Picker: per (stat, side) how often the bot's chance came true (graded Suggested Picks),
+    and per risk tier how settled slips did against their predicted chance of a profit."""
+    import picks
+    pk = picks.load()
+    legs = {}
+    if len(pk):
+        g = pk[pk.result.isin(["HIT", "MISS"])]
+        legs = feedback.leg_feedback(g.assign(p=pd.to_numeric(g.lean_pct, errors="coerce") / 100, y=(g.result == "HIT").astype(float)),
+                                     "stat", "pick", "p", "y")
+    fb = {"legs": legs, "tiers": feedback.tier_feedback(slips)}
+    feedback.save(FEEDBACK_FILE, fb["legs"], fb["tiers"])
+    core_slips.TIER_SCALE.clear()
+    core_slips.TIER_SCALE.update(feedback.tier_scales(fb))
+    return fb
+
+
+def score_legs(dists: pd.DataFrame, inbox: pd.DataFrame, pp_margin: float, fb: dict | None = None) -> pd.DataFrame:
     """Every candidate leg with the model's probability for the better side."""
     from bot_predictor import over_prob
     from markets import norm_name
@@ -85,6 +105,9 @@ def score_legs(dists: pd.DataFrame, inbox: pd.DataFrame, pp_margin: float) -> pd
         p_over = float(blend(float(over_prob(r.dist, r.center, r.scale, line)), mid, w))
         pick = "OVER" if p_over >= 0.5 else "UNDER"
         p = max(p_over, 1 - p_over)
+        p, muted = feedback.adjust_leg(p, r.stat, pick, fb or {})  # what graded results say about this stat and side
+        if muted:
+            return  # this group has kept running well under the bot's chance: out of new slips until it recovers
         price = (q[1] if pick == "OVER" else 1 - q[0]) if q else np.nan
         rows.append({"game_id": r.game_id, "kickoff": games.kickoff.get(r.game_id, ""), "player_id": r.player_id,
                      "player": r.player, "team": r.team, "opp": r.opp, "stat": r.stat, "line": float(line),
@@ -186,7 +209,8 @@ def run(inbox: pd.DataFrame | None = None):
 
     # 2. Replace last run's proposals with fresh ones (placed and settled slips are kept).
     pp_margin = state()["decisions"]["pp_margin"]
-    legs = score_legs(dists, inbox, pp_margin)
+    fb = build_feedback(slips)
+    legs = score_legs(dists, inbox, pp_margin, fb)
     now_et = datetime.now(ET).replace(tzinfo=None)
     if len(legs):
         legs = legs[pd.to_datetime(legs.kickoff) > now_et]
@@ -211,7 +235,7 @@ def publish(slips, ledger, legs):
     import publisher as P
     from bot_preview import gameday_tab
     tabs = {SLIPS_TAB: slips_tab(slips), ACCOUNT_TAB: account_tab(slips, ledger), LEGS_TAB: legs_tab(legs),
-            "Best Bets": gameday_tab(MEMORY)}  # its slips change with every Picker run
+            "Picker Feedback": feedback.tab(feedback.load(FEEDBACK_FILE)), "Best Bets": gameday_tab(MEMORY)}  # its slips change with every Picker run
     for name, df in tabs.items():
         df.to_csv(OUTPUT / f"{name.lower().replace(' ', '_')}.csv", index=False)
     if not P.sheets_configured():

@@ -29,8 +29,8 @@ if __name__ == "__main__":
     collector.collect_polymarket()
     compiler.build()
     fresh = (SAVED / "dists.pkl").exists() and time.time() - (SAVED / "dists.pkl").stat().st_mtime < 30 * 3600
-    if fresh:  # a back-test saved by an older version of the model (different columns) is not reusable
-        fresh = set(pd.read_csv(SAVED / "backtest.csv").columns) >= set(REQUIRED)
+    if fresh:  # a back-test saved by an older version of the model (different columns or missing pieces) is not reusable
+        fresh = set(pd.read_csv(SAVED / "backtest.csv").columns) >= set(REQUIRED) and "_cal" in pickle.load(open(SAVED / "dists.pkl", "rb"))
     if os.environ.get("NBA_REUSE_BACKTEST") == "1" and fresh:
         for f in FILES:
             shutil.copy(SAVED / f, PROCESSED / f)

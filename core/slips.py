@@ -33,7 +33,17 @@ PRIZEPICKS_BREAKEVEN = {"2-pick Power (3x)": 0.577, "3-pick Power (5x)": 0.585,
 # Risk grade from the chance a slip returns more than its stake.
 RISK_GREEN_MIN, RISK_YELLOW_MIN = 0.45, 0.25
 STAKE_PCT = {"Green": 0.05, "Yellow": 0.03, "Red": 0.015}
-MAX_OPEN_EXPOSURE = 0.25  # never more than 25% of the balance open at once
+MAX_OPEN_EXPOSURE = 0.25  # never more than 25% of the balance open at once (scaled up with the risk factor, at most 60%)
+# Risk factor (env PICKER_RISK_FACTOR, 0.25 - 3.0, default 1.0): how much of the bank goes on a slip. A slip's stake is its tier's
+# share of the bank x the risk factor x a confidence multiplier (0.75x - 1.5x, rising with the chance the slip returns a profit, and
+# only for slips with a positive expected return), x the tier's feedback scale (what settled slips of that tier have really done).
+RISK_FACTOR = float(np.clip(float(os.environ.get("PICKER_RISK_FACTOR", 1.0)), 0.25, 3.0))
+MAX_SLIP_PCT = 0.10       # one slip never takes more than 10% of the bank x min(risk factor, 2)
+TIER_SCALE = {}           # set by the Picker from core.feedback: {"Green": 1.1, ...}
+
+
+def max_open() -> float:
+    return min(MAX_OPEN_EXPOSURE * max(1.0, RISK_FACTOR), 0.6)
 # Underdog Fantasy pick'em multipliers (standard published payouts; Underdog also adjusts some
 # individual picks up or down, which can't be modelled here, so treat results as approximate).
 UD_STANDARD = {2: 3.0, 3: 6.0, 4: 10.0, 5: 20.0, 6: 40.0}
@@ -166,9 +176,21 @@ def pm_basket(legs, stake):
     return basket, round(per * len(avail), 2)
 
 
-def stake_size(risk, bank):
-    """Bank money for one slip: the risk level's share of the balance, in whole dollars, never under $1."""
-    return float(max(MIN_STAKE, round(STAKE_PCT[risk] * bank)))
+def belief(p_profit, ev) -> float:
+    """0 - 1: how strongly the bot believes the slip returns a profit (needs a positive expected return)."""
+    if p_profit is None or p_profit != p_profit or ev is None or ev != ev or ev <= 1.05:
+        return 0.0
+    return float(np.clip((p_profit - 0.20) / 0.50, 0.0, 1.0))
+
+
+def stake_pct(risk, p_profit=None, ev=None) -> float:
+    pct = STAKE_PCT[risk] * RISK_FACTOR * (0.75 + 0.75 * belief(p_profit, ev)) * TIER_SCALE.get(risk, 1.0)
+    return min(pct, MAX_SLIP_PCT * min(RISK_FACTOR, 2.0))
+
+
+def stake_size(risk, bank, p_profit=None, ev=None):
+    """Bank money for one slip, in whole dollars, never under $1: see the risk factor note above."""
+    return float(max(MIN_STAKE, round(stake_pct(risk, p_profit, ev) * bank)))
 
 
 def plan_stakes(slips, ledger):
@@ -180,17 +202,17 @@ def plan_stakes(slips, ledger):
     slips = slips.copy()
     bank = {p: balance(ledger, p) for p in PLATFORMS}
     used = {p: open_exposure(slips, p) for p in PLATFORMS}
-    room = lambda p, amt: amt <= bank[p] and used[p] + amt <= MAX_OPEN_EXPOSURE * bank[p]  # noqa: E731
+    room = lambda p, amt: amt <= bank[p] and used[p] + amt <= max_open() * bank[p]  # noqa: E731
     todo = slips[slips.status == "proposed"].sort_values("earliest_kickoff", kind="stable")
     for i, s in todo.iterrows():
         legs_i = json.loads(s.legs)
-        pp = stake_size(s.risk, bank["PrizePicks"])
+        pp = stake_size(s.risk, bank["PrizePicks"], s.p_profit, s.ev)
         if not room("PrizePicks", pp):
             slips.loc[i, ["pp_stake", "ud_stake", "pm_cost", "pm_basket", "pm_coverage", "stake_note"]] = [
-                0.0, 0.0, 0.0, "[]", "", "no stake: over the 25% money-at-risk limit"]
+                0.0, 0.0, 0.0, "[]", "", f"no stake: over the {max_open():.0%} money-at-risk limit"]
             continue
         notes = []
-        ud = stake_size(s.risk, bank["Underdog"])
+        ud = stake_size(s.risk, bank["Underdog"], s.get("ud_p_profit"), s.ud_ev)
         if not s.ud_ev > 1.0:
             ud = 0.0
             notes.append("Underdog skipped: payouts not profitable on average")
@@ -206,7 +228,8 @@ def plan_stakes(slips, ledger):
         used["Polymarket"] += cost
         slips.loc[i, ["pp_stake", "ud_stake", "pm_cost", "pm_basket", "pm_coverage", "stake_note"]] = [
             pp, ud, cost, json.dumps(basket), f"{len(basket)}/{len(legs_i)} legs",
-            "; ".join(["planned: placed within 24 hours of kickoff"] + notes)]
+            "; ".join([f"planned: placed within 24 hours of kickoff; {stake_pct(s.risk, s.p_profit, s.ev):.1%} of the bank "
+                       f"(risk factor {RISK_FACTOR:g}, confidence {belief(s.p_profit, s.ev):.0%})"] + notes)]
     return slips
 
 
@@ -310,7 +333,10 @@ def account_tab(slips, ledger) -> pd.DataFrame:
     add("Account", "Starting balance $", [PICKER_BANKROLL] * len(PLATFORMS), "simulated; set PICKER_BANKROLL ($50-$100)")
     add("Account", "Current balance $", each("balance"))
     add("Account", "Net profit / loss $", [round(stats[p]["balance"] - PICKER_BANKROLL, 2) for p in PLATFORMS])
-    add("Account", "Money at risk now $", each("open"), f"cap: {MAX_OPEN_EXPOSURE:.0%} of balance")
+    add("Account", "Money at risk now $", each("open"), f"cap: {max_open():.0%} of balance")
+    add("Account", "Risk factor", [RISK_FACTOR] * len(PLATFORMS),
+        "how hard the Picker stakes: x the tier's share of the bank, rising 0.75x-1.5x with its confidence the slip returns a profit; "
+        "set PICKER_RISK_FACTOR (0.25-3)" + (f"; tier feedback scales: {TIER_SCALE}" if TIER_SCALE else ""))
     planned = slips[slips.status == "proposed"] if len(slips) else slips
     add("Account", "Planned for proposed slips $",
         [round(float(planned[COST[p]].fillna(0).sum()), 2) if len(planned) and COST[p] in planned else 0.0

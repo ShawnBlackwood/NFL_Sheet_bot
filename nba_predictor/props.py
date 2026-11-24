@@ -62,7 +62,7 @@ def edges(proj: pd.DataFrame, dists: dict, injuries: pd.DataFrame) -> pd.DataFra
                         "Adjusted Chance %": round(100 * adj, 1), "Price ¢": round(100 * price, 1),
                         "Edge (pts)": round(100 * (adj - price), 1), "Raw Edge (pts)": round(100 * (prob - price), 1),
                         "Projection": round(float(p[r.stat]), 1), "Source": dists["_methods"][r.stat] if use_model else "recent average",
-                        "Liquidity $": r.liquidity, "player_id": p.player_id})
+                        "Liquidity $": r.liquidity, "player_id": p.player_id, "tip_utc": r.start_utc})
     df = pd.DataFrame(out)
     if df.empty:
         return df
@@ -71,4 +71,21 @@ def edges(proj: pd.DataFrame, dists: dict, injuries: pd.DataFrame) -> pd.DataFra
     df = df[~df["Injury Report"].isin(["Out"])]  # a player ruled out has no prop
     df = df[df["Price ¢"].between(5, 95) & (df["Liquidity $"].fillna(0) >= MIN_LIQUIDITY)]
     df["Note"] = np.where(df["Raw Edge (pts)"] > MAX_TRUSTED_EDGE, "Raw gap over 8 points: more often a model miss than an opportunity", "")
-    return df.sort_values("Edge (pts)", ascending=False).reset_index(drop=True).drop(columns="player_id")
+    # In the order the games start (soonest first), best anchored edge first within each game time.
+    df = df.sort_values(["tip_utc", "Edge (pts)"], ascending=[True, False]).reset_index(drop=True)
+    return df.drop(columns="player_id")
+
+
+def likely_overs(df: pd.DataFrame, min_chance=60.0) -> pd.DataFrame:
+    """Overs the bot expects to hit (anchored chance of at least min_chance), soonest game first. The chance is what makes an Over
+    likely; "Good price?" says whether the price still leaves an edge (a likely Over is often already priced in)."""
+    if df.empty:
+        return pd.DataFrame({"Note": ["No live Polymarket props to rank right now."]})
+    o = df[(df.Side == "Over") & (df["Adjusted Chance %"] >= min_chance)].copy()
+    if o.empty:
+        return pd.DataFrame({"Note": [f"No Over reaches a {min_chance:.0f}% anchored chance right now."]})
+    o["Good price?"] = np.where(o["Edge (pts)"] > 0, "Yes", "Priced in")
+    o["Why"] = "Projected " + o.Projection.astype(str) + " vs a line of " + o.Line.astype(str)
+    o = o.sort_values(["tip_utc", "Adjusted Chance %"], ascending=[True, False])
+    return o[["Player", "Team", "Opp", "Tip (ET)", "Stat", "Line", "Adjusted Chance %", "Price ¢", "Edge (pts)", "Good price?",
+              "Projection", "Why", "Liquidity $", "Injury Report"]].reset_index(drop=True)
