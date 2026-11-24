@@ -102,7 +102,7 @@ def long_lines(snap, proj) -> pd.DataFrame:
                     if hit.empty:
                         continue
                     p = hit.iloc[0]
-                    rows.append({"ix": p.name, "Player": p["name"], "Team": p.team, "Opp": p.opp, "Date": p.date, "stat": stat,
+                    rows.append({"tip": ev["commence_time"], "ix": p.name, "Player": p["name"], "Team": p.team, "Opp": p.opp, "Date": p.date, "stat": stat,
                                  "Book": DFS.get(bk["key"], bk["title"]), "dfs": bk["key"] in DFS, "Line": float(pt),
                                  "over": sides.get("Over"), "under": sides.get("Under")})
     return pd.DataFrame(rows)
@@ -122,7 +122,7 @@ def book_lines_tab(snap, proj, chances) -> pd.DataFrame:
         if r.dfs:
             p_over = float(blend(p_over, 0.5, w))  # a pick'em line is set near even odds: anchor there
             side, p = ("Over", p_over) if p_over >= 0.5 else ("Under", 1 - p_over)
-            out.append({"Player": r.Player, "Team": r.Team, "Opp": r.Opp, "Date": r.Date, "Stat": STATS[r.stat], "Book": r.Book,
+            out.append({"_tip": r.tip, "Player": r.Player, "Team": r.Team, "Opp": r.Opp, "Date": r.Date, "Stat": STATS[r.stat], "Book": r.Book,
                         "Line": r.Line, "Over Price": "", "Under Price": "", "Bot Over %": round(100 * p_over, 1), "Best Side": side,
                         "Bot Chance %": round(100 * p, 1), "Edge (pts)": round(100 * (p - 0.542), 1),
                         "Note": "pick'em, anchored to an even line: edge vs the 54.2% per-leg break-even of a 6-pick Flex"})
@@ -133,7 +133,7 @@ def book_lines_tab(snap, proj, chances) -> pd.DataFrame:
             p_over = float(blend(p_over, fair_o, w))  # anchored to the book's no-vig price
             side, p, fair = ("Over", p_over, fair_o) if p_over - fair_o >= (1 - p_over) - (1 - fair_o) else ("Under", 1 - p_over, 1 - fair_o)
             price = r.over if side == "Over" else r.under
-            out.append({"Player": r.Player, "Team": r.Team, "Opp": r.Opp, "Date": r.Date, "Stat": STATS[r.stat], "Book": r.Book,
+            out.append({"_tip": r.tip, "Player": r.Player, "Team": r.Team, "Opp": r.Opp, "Date": r.Date, "Stat": STATS[r.stat], "Book": r.Book,
                         "Line": r.Line, "Over Price": f"{r.over:+d}", "Under Price": f"{r.under:+d}", "Bot Over %": round(100 * raw_over, 1),
                         "Best Side": side, "Bot Chance %": round(100 * p, 1), "Edge (pts)": round(100 * (p - fair), 1),
                         "Note": f"anchored to the book's no-vig price; edge vs that price ({price:+d} quoted)"})
@@ -142,7 +142,8 @@ def book_lines_tab(snap, proj, chances) -> pd.DataFrame:
         return pd.DataFrame({"Note": ["Books are posting lines, but none with both prices matched yet."]})
     df["Note"] = [("Still over 8 points after anchoring: check the lineup; " if e > 8 else "") + n
                   for e, n in zip(df["Edge (pts)"], df.Note)]
-    return df.sort_values("Edge (pts)", ascending=False).reset_index(drop=True)
+    # In the order the games start (soonest first), best anchored edge first within each game time.
+    return df.sort_values(["_tip", "Edge (pts)"], ascending=[True, False]).drop(columns="_tip").reset_index(drop=True)
 
 
 def dfs_legs(snap, proj) -> pd.DataFrame:

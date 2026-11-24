@@ -15,6 +15,8 @@ import odds
 import publish
 from config import CURRENT_SEASON, MEMORY, OUTPUT, PROCESSED, RAW, SPREADSHEET_ID, STATS
 from core import gsheets, styling
+import core.feedback as feedback
+import core.slips as core_slips
 from core.market import blend, clv_table, read_weight, weight
 from core.polymarket import norm_name
 from core.slips import (INBOX_COLS, LEDGER_COLS, PLATFORMS, account_tab, balance, build_slips, ensure_columns, load_csv,
@@ -24,6 +26,7 @@ from sim import Chances
 ET = publish.ET
 LOG_FILE, GAME_LOG = MEMORY / "prop_log.csv.gz", MEMORY / "game_log.csv.gz"
 SLIPS_FILE, LEDGER_FILE = MEMORY / "picker_slips.csv.gz", MEMORY / "picker_ledger.csv.gz"
+FEEDBACK_FILE = MEMORY / "picker_feedback.json"
 INBOX_TAB, SLIPS_TAB, ACCOUNT_TAB, LEGS_TAB, ACCURACY_TAB = ("Lines Inbox", "Picker Slips", "Picker Account", "Picker Legs",
                                                               "Prop Accuracy")
 LOCAL_INBOX = OUTPUT.parent / "lines_inbox.csv"
@@ -176,7 +179,7 @@ def clv_tab(gl) -> pd.DataFrame:
 
 
 # ------------------------------------------------------------------- picker
-def score_legs(proj, dists, inbox, tips) -> pd.DataFrame:
+def score_legs(proj, dists, inbox, tips, fb=None) -> pd.DataFrame:
     ch = Chances(proj, dists)
     board = None
     proj = proj.assign(key=proj["name"].map(name_key))
@@ -197,6 +200,10 @@ def score_legs(proj, dists, inbox, tips) -> pd.DataFrame:
         p = hit.iloc[0]
         p_over = float(blend(ch.over(p.name, stat, line), 0.5, read_weight(MEMORY / "market_weight.json")))  # anchored to an even line
         pick = "OVER" if p_over >= 0.5 else "UNDER"
+        p_fb, muted = feedback.adjust_leg(max(p_over, 1 - p_over), stat, pick, fb or {})  # what graded results say about this stat and side
+        if muted:
+            continue  # this group has kept running well under the bot's chance: out of new slips until it recovers
+        p_over = p_fb if pick == "OVER" else 1 - p_fb
         rows.append({"game_id": str(p.game_id), "kickoff": tips.get(str(p.game_id), p.date + " 19:00"),
                      "player_id": str(p.player_id), "player": p["name"], "team": p.team, "opp": p.opp, "stat": stat,
                      "line": line, "pick": pick, "p": max(p_over, 1 - p_over), "projection": float(p[stat]),
@@ -221,20 +228,34 @@ def leg_results(legs, final, act):
 def legs_tab(legs) -> pd.DataFrame:
     if legs is None or legs.empty:
         return pd.DataFrame({"Note": ["No legs yet. Paste PrizePicks / Underdog NHL lines into the Lines Inbox tab and the next run scores them."]})
-    l = legs.sort_values("p", ascending=False)
+    l = legs.sort_values(["kickoff", "p"], ascending=[True, False])  # in the order the games start
     return pd.DataFrame({"Player": l.player, "Team": l.team, "Opp": l.opp, "Stat": l.stat.map(STATS), "Line": l.line, "Pick": l.pick,
                          "Chance %": (100 * l.p).round(1), "Projection": l.projection.round(2), "Line Source": l.source,
                          "Puck drop (ET)": l.kickoff.astype(str).str[:16]})
 
 
-def run_picker(proj, dists, inbox, stamp):
+def build_feedback(log, slips) -> dict:
+    """What the graded record tells the Picker (see core.feedback): per (stat, side) how often the bot's chance came true, and per
+    risk tier how settled slips did against their predicted chance of a profit."""
+    g = log[log.result.isin(["OVER", "UNDER"]) & log.p_over.notna()].copy()
+    side = np.where(g.p_over.astype(float) >= 0.5, "OVER", "UNDER")
+    g = g.assign(side=side, p=np.maximum(g.p_over.astype(float), 1 - g.p_over.astype(float)), y=(g.result == side).astype(float))
+    fb = {"legs": feedback.leg_feedback(g, "stat", "side", "p", "y"), "tiers": feedback.tier_feedback(slips)}
+    feedback.save(FEEDBACK_FILE, fb["legs"], fb["tiers"])
+    core_slips.TIER_SCALE.clear()
+    core_slips.TIER_SCALE.update(feedback.tier_scales(fb))
+    return fb
+
+
+def run_picker(proj, dists, inbox, stamp, log):
     slips = ensure_columns(load_csv(SLIPS_FILE))
     ledger = load_csv(LEDGER_FILE, LEDGER_COLS)
     final, act = final_games(), actuals()
     slips, ledger = settle_slips(slips, ledger, stamp, lambda legs: leg_results(legs, final, act))
     tips = publish.upcoming_tips()
     now_et = datetime.now(ET).replace(tzinfo=None)
-    legs = score_legs(proj, dists, inbox, tips)
+    fb = build_feedback(log, slips)
+    legs = score_legs(proj, dists, inbox, tips, fb)
     if len(legs):
         legs = legs[pd.to_datetime(legs.kickoff) > now_et]
     slips = refresh_proposals(slips, build_slips(legs), stamp, CURRENT_SEASON, 0)
@@ -250,7 +271,7 @@ def run_picker(proj, dists, inbox, stamp):
 styling.configure(
     tab_colors={**{t: styling.rgb(0.16, 0.45, 0.82) for t in ("Games vs Polymarket", "Book Lines", "Picker Slips")},
                 **{t: styling.rgb(0.93, 0.55, 0.13) for t in ("Game Predictions", "Player Projections", "Prop Ladders")},
-                **{t: styling.rgb(0.45, 0.47, 0.52) for t in ("Overview", "Backtest", "Prop Accuracy", "Model Comparison", "CLV Report")}},
+                **{t: styling.rgb(0.45, 0.47, 0.52) for t in ("Overview", "Backtest", "Prop Accuracy", "Model Comparison", "CLV Report", "Picker Feedback")}},
     frozen_cols={"Player Projections": 1, "Prop Ladders": 1, "Book Lines": 1, "Games vs Polymarket": 1, "Game Predictions": 3, "Picker Slips": 2, "Picker Account": 2,
                  "Picker Legs": 1})
 
@@ -259,7 +280,7 @@ def publish_sheet(tabs):
     sh = gsheets.open_sheet(SPREADSHEET_ID)
     write_picker_tabs(sh, tabs, INBOX_TAB, INBOX_COLS, SLIPS_TAB, list(STATS.values()))
     order = ["Overview", "Games vs Polymarket", "Book Lines", "Game Predictions", "Player Projections", "Prop Ladders", SLIPS_TAB, ACCOUNT_TAB, LEGS_TAB,
-             ACCURACY_TAB, "CLV Report", "Backtest", "Model Comparison", INBOX_TAB]
+             ACCURACY_TAB, "CLV Report", "Picker Feedback", "Backtest", "Model Comparison", INBOX_TAB]
     ids = {ws.title: ws.id for ws in sh.worksheets()}
     sh.batch_update({"requests": [{"updateSheetProperties": {"properties": {"sheetId": ids[n], "index": i}, "fields": "index"}}
                                   for i, n in enumerate(order) if n in ids]})
@@ -282,9 +303,9 @@ def main():
         inbox = inbox if len(inbox) else pd.DataFrame(columns=INBOX_COLS)
     else:
         inbox = load_csv(LOCAL_INBOX, INBOX_COLS)
-    slips, ledger, legs = run_picker(proj, dists, inbox, stamp)
+    slips, ledger, legs = run_picker(proj, dists, inbox, stamp, log)
     tabs = {**analysis, SLIPS_TAB: slips_tab(slips), ACCOUNT_TAB: account_tab(slips, ledger), LEGS_TAB: legs_tab(legs),
-            ACCURACY_TAB: accuracy_tab(log, gl), "CLV Report": clv_tab(gl)}
+            ACCURACY_TAB: accuracy_tab(log, gl), "CLV Report": clv_tab(gl), "Picker Feedback": feedback.tab(feedback.load(FEEDBACK_FILE))}
     for name, df in tabs.items():
         df.to_csv(OUTPUT / f"{name.lower().replace(' ', '_')}.csv", index=False)
     if configured:

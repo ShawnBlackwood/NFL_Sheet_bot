@@ -79,8 +79,9 @@ def models_tab(bt, mc):
 def game_predictions_tab(pred):
     if pred.empty:
         return pd.DataFrame({"Note": ["No upcoming games in the next few days."]})
-    p = pred.sort_values(["date", "game_id"])
-    return pd.DataFrame({"Date": p.date, "Away": p.away, "Home": p.home, "Home Win %": (100 * p.p_home).round(1),
+    tip = {g["game_id"]: g["start_utc"] for g in json.loads((RAW / "upcoming.json").read_text())}
+    p = pred.assign(_tip=pred.game_id.astype(str).map(tip), _label=pred.game_id.astype(str).map(upcoming_tips())).sort_values(["_tip", "game_id"])
+    return pd.DataFrame({"Date": p.date, "Tip-off (ET)": p._label.str[11:], "Away": p.away, "Home": p.home, "Home Win %": (100 * p.p_home).round(1),
                          "Away Win %": (100 * (1 - p.p_home)).round(1), "Exp Goals Home": p.lam_home.round(2),
                          "Exp Goals Away": p.lam_away.round(2), "Exp Total": p.exp_total.round(2),
                          "Home B2B": p.b2b_h.map({1.0: "Yes", 0.0: ""}).fillna(""), "Away B2B": p.b2b_a.map({1.0: "Yes", 0.0: ""}).fillna("")})
@@ -91,6 +92,10 @@ def projections_tab(proj, dists):
     cols = {"Player": proj.name, "Team": proj.team, "Opp": proj.opp, "Date": proj.date, "Home": proj.home.map({1: "Home", 0: "Away"}),
             "Pos": proj.pos, "TOI (recent)": proj.form_toi.round(1), "Rest": np.where(proj.b2b == 1, "Back-to-back", "")}
     out = pd.DataFrame(cols)
+    tip = proj.game_id.astype(str).map({g["game_id"]: g["start_utc"] for g in json.loads((RAW / "upcoming.json").read_text())})
+    out.insert(4, "Tip (ET)", [datetime.fromisoformat(t.replace("Z", "+00:00")).astimezone(ET).strftime("%a %-I:%M %p") if isinstance(t, str) else ""
+                               for t in tip])
+    out["_tip"] = tip.fillna("").values
     for stat, label in STATS.items():
         mu = proj[stat]
         line = line_for(mu.fillna(0))
@@ -100,8 +105,8 @@ def projections_tab(proj, dists):
         out[f"{label} Over %"] = over
     out = out.dropna(axis=1, how="all")
     sk = out["Pos"] != "G"
-    return pd.concat([out[sk].sort_values(["Date", "Team", "TOI (recent)"], ascending=[True, True, False]), out[~sk]],
-                     ignore_index=True)
+    return pd.concat([out[sk].sort_values(["_tip", "Team", "TOI (recent)"], ascending=[True, True, False]), out[~sk]],
+                     ignore_index=True).drop(columns="_tip")  # games in start order
 
 
 LADDERS = {"sog": (1, 2, 3, 4, 5), "pts": (1, 2, 3), "goals": (1, 2), "ast": (1, 2), "hits": (1, 2, 3, 4), "blk": (1, 2, 3),
@@ -111,9 +116,10 @@ LADDERS = {"sog": (1, 2, 3, 4, 5), "pts": (1, 2, 3), "goals": (1, 2), "ast": (1,
 def ladders_tab(proj, dists):
     """NHL props are mostly ladders ("2+ shots", "to score a goal"): the chance of reaching each rung, per player."""
     ch = Chances(proj, dists)
+    tips = {g["game_id"]: g["start_utc"] for g in json.loads((RAW / "upcoming.json").read_text())}
     rows = []
     for ix, r in proj.iterrows():
-        row = {"Player": r["name"], "Team": r.team, "Opp": r.opp, "Date": r.date, "Pos": r.pos}
+        row = {"Player": r["name"], "Team": r.team, "Opp": r.opp, "Date": r.date, "Pos": r.pos, "_tip": tips.get(str(r.game_id), "")}
         for stat, rungs in LADDERS.items():
             if r[stat] != r[stat]:
                 continue
@@ -123,8 +129,8 @@ def ladders_tab(proj, dists):
         rows.append(row)
     df = pd.DataFrame(rows)
     sk = df.Pos != "G"
-    return pd.concat([df[sk].sort_values(["Date", "Team", "Goals 1+ %"], ascending=[True, True, False]), df[~sk]],
-                     ignore_index=True).dropna(axis=1, how="all")
+    return pd.concat([df[sk].sort_values(["_tip", "Team", "Goals 1+ %"], ascending=[True, True, False]), df[~sk]],
+                     ignore_index=True).drop(columns="_tip").dropna(axis=1, how="all")  # games in start order
 
 
 def build_tabs():
@@ -141,7 +147,7 @@ def build_tabs():
     pred = pred[pred.date <= cutoff] if len(pred) else pred
     edges = markets.edges(pred) if len(pred) else pd.DataFrame()
     proj.to_csv(OUTPUT / "projections.csv", index=False)
-    e_tab = edges.drop(columns="game_id") if len(edges) else pd.DataFrame(
+    e_tab = edges.drop(columns=["game_id", "tip_utc"]) if len(edges) else pd.DataFrame(
         {"Note": ["No live Polymarket NHL prices matched an upcoming game right now."]})
     snap = odds.load() if odds.configured() else None
     tabs = {"Overview": overview_tab(bt, mc, team), "Games vs Polymarket": e_tab,

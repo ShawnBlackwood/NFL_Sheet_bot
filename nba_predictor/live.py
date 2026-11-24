@@ -17,6 +17,8 @@ import props
 import publish
 from config import CURRENT_SEASON, MEMORY, OUTPUT, PROCESSED, RAW, SPREADSHEET_ID, STATS
 from core import gsheets, styling
+import core.feedback as feedback
+import core.slips as core_slips
 from core.market import blend, clv_table, read_weight, weight
 from sim import Chances
 from core.polymarket import norm_name
@@ -27,6 +29,7 @@ from core.slips import (INBOX_COLS, LEDGER_COLS, PLATFORMS, account_tab, balance
 LOG_FILE = MEMORY / "prop_log.csv.gz"
 SLIPS_FILE = MEMORY / "picker_slips.csv.gz"
 LEDGER_FILE = MEMORY / "picker_ledger.csv.gz"
+FEEDBACK_FILE = MEMORY / "picker_feedback.json"
 INBOX_TAB, SLIPS_TAB, ACCOUNT_TAB, LEGS_TAB, ACCURACY_TAB = ("Lines Inbox", "Picker Slips", "Picker Account",
                                                               "Picker Legs", "Prop Accuracy")
 LOCAL_INBOX = OUTPUT.parent / "lines_inbox.csv"
@@ -174,7 +177,7 @@ def clv_tab(log) -> pd.DataFrame:
 
 
 # ------------------------------------------------------------------- picker
-def score_legs(proj, dists, inbox, tips, injuries) -> pd.DataFrame:
+def score_legs(proj, dists, inbox, tips, injuries, fb=None) -> pd.DataFrame:
     """Candidate legs with the model's chance for the better side, plus the matching Polymarket price."""
     pm, _ = props.polymarket_props()
     out_ids = set(injuries[injuries.status == "Out"].player_id) if len(injuries) else set()
@@ -190,6 +193,10 @@ def score_legs(proj, dists, inbox, tips, injuries) -> pd.DataFrame:
         mid = (pm_row.over_price + 1 - pm_row.under_price) / 2 if pm_row is not None else 0.5
         p_over = float(blend(p_over, mid, w))
         pick = "OVER" if p_over >= 0.5 else "UNDER"
+        p_fb, muted = feedback.adjust_leg(max(p_over, 1 - p_over), stat, pick, fb or {})  # what graded results say about this stat and side
+        if muted:
+            return  # this group has kept running well under the bot's chance: out of new slips until it recovers
+        p_over = p_fb if pick == "OVER" else 1 - p_fb
         price = np.nan
         if pm_row is not None:
             price = pm_row.over_price if pick == "OVER" else pm_row.under_price
@@ -263,14 +270,28 @@ def legs_tab(legs) -> pd.DataFrame:
         "Tip-off (ET)": l.kickoff.astype(str).str[:16]})
 
 
-def run_picker(proj, dists, injuries, inbox, stamp):
+def build_feedback(log, slips) -> dict:
+    """What the graded record tells the Picker (see core.feedback): per (stat, side) how often the bot's chance came true, and per
+    risk tier how settled slips did against their predicted chance of a profit."""
+    g = log[log.result.isin(["OVER", "UNDER"]) & log.p_over0.notna()].copy()
+    side = np.where(g.p_over0.astype(float) >= 0.5, "OVER", "UNDER")
+    g = g.assign(side=side, p=np.maximum(g.p_over0.astype(float), 1 - g.p_over0.astype(float)), y=(g.result == side).astype(float))
+    fb = {"legs": feedback.leg_feedback(g, "stat", "side", "p", "y"), "tiers": feedback.tier_feedback(slips)}
+    feedback.save(FEEDBACK_FILE, fb["legs"], fb["tiers"])
+    core_slips.TIER_SCALE.clear()
+    core_slips.TIER_SCALE.update(feedback.tier_scales(fb))
+    return fb
+
+
+def run_picker(proj, dists, injuries, inbox, stamp, log):
     slips = ensure_columns(load_csv(SLIPS_FILE))
     ledger = load_csv(LEDGER_FILE, LEDGER_COLS)
     final, act = final_games(), actuals()
     slips, ledger = settle_slips(slips, ledger, stamp, lambda legs: leg_results(legs, final, act))
     tips = tipoffs()
     now_et = datetime.now(ET).replace(tzinfo=None)
-    legs = score_legs(proj, dists, inbox, tips, injuries)
+    fb = build_feedback(log, slips)
+    legs = score_legs(proj, dists, inbox, tips, injuries, fb)
     if len(legs):
         legs = legs[pd.to_datetime(legs.kickoff) > now_et]
     slips = refresh_proposals(slips, build_slips(legs), stamp, CURRENT_SEASON, 0)
@@ -287,7 +308,7 @@ def run_picker(proj, dists, injuries, inbox, stamp):
 styling.configure(
     tab_colors={**{t: styling.rgb(0.16, 0.45, 0.82) for t in ("Props vs Polymarket", "Likely Overs", "Picker Slips")},
                 **{t: styling.rgb(0.93, 0.55, 0.13) for t in ("Player Projections", "Games")},
-                **{t: styling.rgb(0.45, 0.47, 0.52) for t in ("Overview", "Backtest", "Prop Accuracy", "Model Comparison", "CLV Report")}},
+                **{t: styling.rgb(0.45, 0.47, 0.52) for t in ("Overview", "Backtest", "Prop Accuracy", "Model Comparison", "CLV Report", "Picker Feedback")}},
     frozen_cols={"Player Projections": 1, "Props vs Polymarket": 1, "Likely Overs": 1, "Picker Slips": 2, "Picker Account": 2,
                  "Picker Legs": 1})
 
@@ -298,7 +319,7 @@ def publish_sheet(analysis, picker_tabs):
     tabs = {**analysis, **picker_tabs}
     write_picker_tabs(sh, tabs, INBOX_TAB, INBOX_COLS, SLIPS_TAB, list(STATS.values()))
     order = ["Overview", "Props vs Polymarket", "Likely Overs", "Player Projections", "Games", SLIPS_TAB, ACCOUNT_TAB, LEGS_TAB,
-             ACCURACY_TAB, "CLV Report", "Backtest", "Model Comparison", INBOX_TAB]
+             ACCURACY_TAB, "CLV Report", "Picker Feedback", "Backtest", "Model Comparison", INBOX_TAB]
     ids = {ws.title: ws.id for ws in sh.worksheets()}
     sh.batch_update({"requests": [{"updateSheetProperties": {"properties": {"sheetId": ids[n], "index": i},
                                                              "fields": "index"}} for i, n in enumerate(order) if n in ids]})
@@ -320,9 +341,9 @@ def main():
         inbox = inbox if len(inbox) else pd.DataFrame(columns=INBOX_COLS)
     else:
         inbox = load_csv(LOCAL_INBOX, INBOX_COLS)
-    slips, ledger, legs = run_picker(proj, dists, injuries, inbox, stamp)
+    slips, ledger, legs = run_picker(proj, dists, injuries, inbox, stamp, log)
     picker = {SLIPS_TAB: slips_tab(slips), ACCOUNT_TAB: account_tab(slips, ledger), LEGS_TAB: legs_tab(legs),
-              ACCURACY_TAB: accuracy_tab(log), "CLV Report": clv_tab(log)}
+              ACCURACY_TAB: accuracy_tab(log), "CLV Report": clv_tab(log), "Picker Feedback": feedback.tab(feedback.load(FEEDBACK_FILE))}
     for name, df in {**analysis, **picker}.items():
         df.to_csv(OUTPUT / f"{name.lower().replace(' ', '_')}.csv", index=False)
     if configured:

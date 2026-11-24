@@ -116,6 +116,7 @@ def edges_tab(edges):
         return pd.DataFrame({"Note": ["No Polymarket data this run"]})
     e = edges[edges.edge >= 0.01]  # at least 1 point of edge
     e = pd.concat([e[e.type != "Player Prop"].head(60), e[e.type == "Player Prop"].head(30)])
+    e = e.sort_values(["kickoff", "edge"], ascending=[True, False], kind="stable")  # games in kickoff order, biggest edge first
     return pd.DataFrame({
         "Game": e.game, "Kickoff": e.kickoff, "Type": e.type, "Bet": e.side,
         "Fair %": r(100 * e.model_prob), "Price ¢": r(100 * e.price), "Edge (pts)": r(100 * e.edge),
@@ -233,7 +234,8 @@ def suggested_picks_tab():
     s = pd.read_csv(path) if path.exists() and path.stat().st_size > 5 else pd.DataFrame()
     if s.empty:
         return pd.DataFrame({"Note": ["No pick clears the required lean this week yet. That is a normal result."]})
-    s = s[s.result.isin(["pending", "HIT", "MISS", "PUSH", "VOID"])].sort_values("lean_pct", ascending=False)
+    # In the order the games kick off, strongest lean first within each kickoff.
+    s = s[s.result.isin(["pending", "HIT", "MISS", "PUSH", "VOID"])].sort_values(["kickoff", "lean_pct"], ascending=[True, False])
     return pd.DataFrame({
         "Player": s.player, "Team": s.team, "Opp": s.opp, "Kickoff": s.kickoff.astype(str).str[:16], "Stat": s.stat,
         "Pick": s.pick, "Line": s.line, "Lean %": s.lean_pct, "Projection": s.projection, "Line Source": s.line_source,
