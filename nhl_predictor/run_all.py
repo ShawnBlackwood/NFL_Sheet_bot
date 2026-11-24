@@ -14,6 +14,7 @@ import collector
 import compiler
 import games
 import model
+import odds
 import sim
 from config import MEMORY, PROCESSED
 
@@ -26,6 +27,8 @@ if __name__ == "__main__":
     collector.collect_games()
     collector.collect_polymarket()
     compiler.build()
+    if odds.configured():
+        odds.fetch()
     fresh = (SAVED / "dists.pkl").exists() and time.time() - (SAVED / "dists.pkl").stat().st_mtime < 30 * 3600
     if fresh:
         fresh = set(pd.read_csv(SAVED / "backtest.csv").columns) >= set(REQUIRED) and (SAVED / "team_backtest.csv").exists()

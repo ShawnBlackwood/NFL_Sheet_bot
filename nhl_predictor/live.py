@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 import numpy as np
 import pandas as pd
 
+import odds
 import publish
 from config import CURRENT_SEASON, MEMORY, OUTPUT, PROCESSED, RAW, SPREADSHEET_ID, STATS
 from core import gsheets, styling
@@ -154,8 +155,13 @@ def accuracy_tab(log, gl) -> pd.DataFrame:
 # ------------------------------------------------------------------- picker
 def score_legs(proj, dists, inbox, tips) -> pd.DataFrame:
     ch = Chances(proj, dists)
+    board = None
     proj = proj.assign(key=proj["name"].map(name_key))
     rows = []
+    if inbox.empty and odds.configured():  # no pasted lines: use the PrizePicks / Underdog boards from The Odds API
+        board = odds.dfs_legs(odds.load(), proj)
+        inbox = pd.DataFrame({"Player": board.Player, "Stat": board.stat.map(STATS), "Line": board.Line,
+                              "Notes": board.Book}) if board is not None and len(board) else inbox
     for x in inbox.itertuples():
         stat = LABEL_TO_STAT.get(str(x.Stat).strip())
         try:
@@ -171,7 +177,7 @@ def score_legs(proj, dists, inbox, tips) -> pd.DataFrame:
         rows.append({"game_id": str(p.game_id), "kickoff": tips.get(str(p.game_id), p.date + " 19:00"),
                      "player_id": str(p.player_id), "player": p["name"], "team": p.team, "opp": p.opp, "stat": stat,
                      "line": line, "pick": pick, "p": max(p_over, 1 - p_over), "projection": float(p[stat]),
-                     "source": "Your board", "pm_line": np.nan, "pm_price": np.nan, "pm_liquidity": np.nan, "pm_market": "", "note": ""})
+                     "source": (str(x.Notes) if str(x.Notes) in ("PrizePicks", "Underdog") else "Your board"), "pm_line": np.nan, "pm_price": np.nan, "pm_liquidity": np.nan, "pm_market": "", "note": ""})
     return pd.DataFrame(rows)
 
 
@@ -219,17 +225,17 @@ def run_picker(proj, dists, inbox, stamp):
 
 # ------------------------------------------------------------------ sheets
 styling.configure(
-    tab_colors={**{t: styling.rgb(0.16, 0.45, 0.82) for t in ("Games vs Polymarket", "Picker Slips")},
-                **{t: styling.rgb(0.93, 0.55, 0.13) for t in ("Game Predictions", "Player Projections")},
+    tab_colors={**{t: styling.rgb(0.16, 0.45, 0.82) for t in ("Games vs Polymarket", "Book Lines", "Picker Slips")},
+                **{t: styling.rgb(0.93, 0.55, 0.13) for t in ("Game Predictions", "Player Projections", "Prop Ladders")},
                 **{t: styling.rgb(0.45, 0.47, 0.52) for t in ("Overview", "Backtest", "Prop Accuracy", "Model Comparison")}},
-    frozen_cols={"Player Projections": 1, "Games vs Polymarket": 1, "Game Predictions": 3, "Picker Slips": 2, "Picker Account": 2,
+    frozen_cols={"Player Projections": 1, "Prop Ladders": 1, "Book Lines": 1, "Games vs Polymarket": 1, "Game Predictions": 3, "Picker Slips": 2, "Picker Account": 2,
                  "Picker Legs": 1})
 
 
 def publish_sheet(tabs):
     sh = gsheets.open_sheet(SPREADSHEET_ID)
     write_picker_tabs(sh, tabs, INBOX_TAB, INBOX_COLS, SLIPS_TAB, list(STATS.values()))
-    order = ["Overview", "Games vs Polymarket", "Game Predictions", "Player Projections", SLIPS_TAB, ACCOUNT_TAB, LEGS_TAB,
+    order = ["Overview", "Games vs Polymarket", "Book Lines", "Game Predictions", "Player Projections", "Prop Ladders", SLIPS_TAB, ACCOUNT_TAB, LEGS_TAB,
              ACCURACY_TAB, "Backtest", "Model Comparison", INBOX_TAB]
     ids = {ws.title: ws.id for ws in sh.worksheets()}
     sh.batch_update({"requests": [{"updateSheetProperties": {"properties": {"sheetId": ids[n], "index": i}, "fields": "index"}}

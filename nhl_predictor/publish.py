@@ -10,6 +10,7 @@ import pandas as pd
 import games
 import markets
 import model
+import odds
 from config import GOALIE_STATS, OUTPUT, PROCESSED, RAW, STATS
 from sim import Chances
 
@@ -44,6 +45,11 @@ def overview_tab(bt, mc, team):
         ["", ""],
         ["Games vs Polymarket", "Every Polymarket NHL moneyline and total with the bot's chance, the price and the edge (before fees), best first. "
                                 "Edges over 8 points are flagged: they are usually model error. Polymarket lists no NHL player props."],
+        ["Book Lines", "Player prop lines from DraftKings, FanDuel, BetMGM, Caesars and others plus the PrizePicks and Underdog boards "
+                       "(via The Odds API, needs a key): every line with the bot's chance, the best side and the edge against each book's "
+                       "no-vig price (pick'em boards: against the 54.2% Flex break-even). Compare a line across books to shop for the best number."],
+        ["Prop Ladders", "The chance each skater reaches 1+, 2+, 3+ ... of shots, points, goals, assists, hits and blocks, and each "
+                         "goalie reaches 20+/25+/30+/35+ saves: the format most NHL props are posted in (anytime goal = Goals 1+)."],
         ["Game Predictions", "Every game in the next 3 days: win chance, expected goals for each side, expected total, back-to-backs."],
         ["Player Projections", "Skaters and likely starting goalies for those games: projection and the chance of going over the nearest .5 line, per stat."],
         ["Picker", "Builds PrizePicks-style slips from lines you paste into the Lines Inbox (there is no public NHL prop feed), grades risk "
@@ -98,6 +104,29 @@ def projections_tab(proj, dists):
                      ignore_index=True)
 
 
+LADDERS = {"sog": (1, 2, 3, 4, 5), "pts": (1, 2, 3), "goals": (1, 2), "ast": (1, 2), "hits": (1, 2, 3, 4), "blk": (1, 2, 3),
+           "saves": (20, 25, 30, 35)}
+
+
+def ladders_tab(proj, dists):
+    """NHL props are mostly ladders ("2+ shots", "to score a goal"): the chance of reaching each rung, per player."""
+    ch = Chances(proj, dists)
+    rows = []
+    for ix, r in proj.iterrows():
+        row = {"Player": r["name"], "Team": r.team, "Opp": r.opp, "Date": r.date, "Pos": r.pos}
+        for stat, rungs in LADDERS.items():
+            if r[stat] != r[stat]:
+                continue
+            label = {"sog": "SOG", "pts": "Pts", "goals": "Goals", "ast": "Ast", "hits": "Hits", "blk": "Blk", "saves": "Saves"}[stat]
+            for k in rungs:
+                row[f"{label} {k}+ %"] = round(100 * ch.over(ix, stat, k - 0.5), 1)
+        rows.append(row)
+    df = pd.DataFrame(rows)
+    sk = df.Pos != "G"
+    return pd.concat([df[sk].sort_values(["Date", "Team", "Goals 1+ %"], ascending=[True, True, False]), df[~sk]],
+                     ignore_index=True).dropna(axis=1, how="all")
+
+
 def build_tabs():
     p = model.load()
     bt = pd.read_csv(PROCESSED / "backtest.csv")
@@ -114,8 +143,11 @@ def build_tabs():
     proj.to_csv(OUTPUT / "projections.csv", index=False)
     e_tab = edges.drop(columns="game_id") if len(edges) else pd.DataFrame(
         {"Note": ["No live Polymarket NHL prices matched an upcoming game right now."]})
+    snap = odds.load() if odds.configured() else None
     tabs = {"Overview": overview_tab(bt, mc, team), "Games vs Polymarket": e_tab,
+            "Book Lines": odds.book_lines_tab(snap, proj, Chances(proj, dists)),
             "Game Predictions": game_predictions_tab(pred), "Player Projections": projections_tab(proj, dists),
+            "Prop Ladders": ladders_tab(proj, dists),
             "Backtest": backtest_tab(bt), "Model Comparison": models_tab(bt, mc)}
     return tabs, proj, dists, pred, edges
 
