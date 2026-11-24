@@ -11,7 +11,6 @@ Prop Checker itself is yours: the bot creates it once and never overwrites it.
 """
 import json
 import os
-import re
 from datetime import datetime, timezone
 
 import numpy as np
@@ -19,6 +18,8 @@ import pandas as pd
 
 from config import (CURRENT_SEASON, GOOGLE_CREDS_JSON, MEMORY, OUTPUT, POLYMARKET_MIN_LIQUIDITY, PRIZEPICKS_BREAKEVEN,
                     PROCESSED, SEASONS, SPREADSHEET_ID)
+from core.distributions import quantile  # noqa: F401
+from core.gsheets import HEADER_FMT, clean, google_credentials, grid, keyless_available  # noqa: F401
 from markets import NICKNAMES
 
 LOG_TAB, PROP_LOG_TAB, CHECKER_TAB, MODELS_TAB = "Prediction Log", "Prop Log", "Prop Checker", "Stat Models"
@@ -47,16 +48,6 @@ def r(x, n=1):
 def first_unplayed(df, key):
     """Each team's next-game row, which carries its up-to-date rolling form."""
     return df[(~df.played) & (df.season == CURRENT_SEASON)].sort_values("kickoff").groupby(key).head(1)
-
-
-def quantile(dist, center, scale, z):
-    """z-score quantile of a fitted stat distribution (vectorised over arrays of the same dist)."""
-    center, scale = np.asarray(center, float), np.asarray(scale, float)
-    if dist == "sqrtnormal":
-        return np.maximum(center + z * scale, 0) ** 2
-    if dist == "poisson":
-        return np.maximum(center + z * np.sqrt(center), 0)
-    return np.maximum(center + z * scale, 0)
 
 
 def quantiles(d: pd.DataFrame, z: float) -> np.ndarray:
@@ -490,22 +481,6 @@ def update_prop_log(existing, checker_entries, players_all, week):
     return log[PROP_LOG_COLS].sort_values(["season", "week", "player"])
 
 
-# ----------------------------------------------------------- writers
-# Dates/times and win-loss records ("8-1") that Sheets would otherwise convert into date serial numbers.
-ISO_DATE = re.compile(r"^(\d{4}-\d{2}-\d{2}([ T]\d{2}:\d{2}(:\d{2})?)?|\d{1,2}-\d{1,2}(-\d{1,2})?)$")
-
-
-def clean(df) -> list[list]:
-    """Plain Python values (no NaN / numpy types) so the Sheets API accepts them."""
-    def cell(v):
-        if v is None or v is pd.NA or (isinstance(v, float) and not np.isfinite(v)):
-            return ""
-        if isinstance(v, str) and ISO_DATE.match(v):
-            return "'" + v  # keep dates and times as text: Sheets would otherwise turn them into serial numbers
-        return v.item() if isinstance(v, np.generic) else v
-    return [[cell(v) for v in row] for row in df.astype(object).values.tolist()]
-
-
 def write_xlsx(tabs, path):
     from openpyxl.styles import Font, PatternFill
     from openpyxl.utils import get_column_letter
@@ -547,33 +522,8 @@ def report_to_github(text: str):
             f.write(text + "\n")
 
 
-def keyless_available() -> bool:
-    """True when GitHub Actions has signed in to Google with Workload Identity Federation
-    (google-github-actions/auth writes a short-lived credentials file; no key is stored)."""
-    return bool(os.environ.get("GOOGLE_APPLICATION_CREDENTIALS"))
-
-
 def sheets_configured() -> bool:
     return bool(SPREADSHEET_ID and (keyless_available() or GOOGLE_CREDS_JSON))
-
-
-def google_credentials(scopes):
-    """(credentials, service-account email, how it signs in): keyless when the workflow set it up."""
-    if keyless_available():
-        from google.auth import identity_pool
-        info = json.loads(open(os.environ["GOOGLE_APPLICATION_CREDENTIALS"]).read())
-        c = identity_pool.Credentials.from_info(info, scopes=scopes)  # signs in on first use, not here
-        email = os.environ.get("GCP_SERVICE_ACCOUNT", "the service account in the workflow")
-        how = "keyless (Workload Identity Federation)"
-    else:
-        from google.oauth2.service_account import Credentials
-        creds = json.loads(GOOGLE_CREDS_JSON)
-        if "private_key" in creds:
-            creds["private_key"] = creds["private_key"].replace("\\n", "\n")
-        email = creds.get("client_email", "(no client_email in GOOGLE_CREDS_JSON)")
-        c = Credentials.from_service_account_info(creds, scopes=scopes)
-        how = "service-account key (GOOGLE_CREDS_JSON)"
-    return c, email, how
 
 
 def gsheet():
@@ -610,14 +560,6 @@ def read_tab(sh, name) -> pd.DataFrame:
     except Exception:
         return pd.DataFrame()
     return pd.DataFrame(values[1:], columns=values[0]) if values else pd.DataFrame()
-
-
-HEADER_FMT = {"textFormat": {"bold": True, "foregroundColor": {"red": 1, "green": 1, "blue": 1}},
-              "backgroundColor": {"red": 0.0, "green": 0.2, "blue": 0.41}}
-
-
-def grid(sheet_id, r0, r1, c0, c1):
-    return {"sheetId": sheet_id, "startRowIndex": r0, "endRowIndex": r1, "startColumnIndex": c0, "endColumnIndex": c1}
 
 
 def write_gsheet(sh, tabs, checker):
