@@ -17,7 +17,7 @@ from config import COUNT_STATS, CURRENT_SEASON, MIN_ROTATION_MINUTES, PROCESSED,
 from core.distributions import choose_dispersion, quantile
 
 GBM = dict(max_depth=3, learning_rate=0.05, max_iter=300, min_samples_leaf=25, l2_regularization=1.0, random_state=7)
-RF = dict(n_estimators=200, min_samples_leaf=20, max_features=0.4, n_jobs=-1, random_state=7)
+RF = dict(n_estimators=100, min_samples_leaf=25, max_features=0.4, n_jobs=-1, random_state=7)
 XGB = dict(n_estimators=300, max_depth=4, learning_rate=0.04, subsample=0.8, colsample_bytree=0.7, min_child_weight=20,
            reg_lambda=2.0, n_jobs=-1, random_state=7, tree_method="hist")
 METHODS = ("hgb", "rf", "xgb", "ensemble")
@@ -27,9 +27,12 @@ X = (["form_" + c for c in FORM_STATS] + ["last5_min", "last5_pts", "last5_reb",
      "implied_pts", "team_form_pts", "team_form_allowed", "team_form_total", "opp_form_allowed", "opp_form_scored",
      "opp_form_total", "season_games", "career_games",
      # Teammates missing from the game: recent production of absent regulars (usage that moves to others)
-     "abs_pts", "abs_ast", "abs_reb", "abs_min", "abs_fga", "abs_n", "abs_top_pts"])
+     "abs_pts", "abs_ast", "abs_reb", "abs_min", "abs_fga", "abs_n", "abs_top_pts",
+     # History against tonight's opponent (previous 5 meetings)
+     "vs_min", "vs_pts", "vs_reb", "vs_ast", "vs_n", "vs_pts_diff", "vs_reb_diff", "vs_ast_diff"])
 NO_REST = [c for c in X if c not in ("player_rest_days", "games_missed", "rest_days", "b2b", "opp_rest_days", "opp_b2b")]
 NO_ABS = [c for c in X if not c.startswith("abs_")]
+NO_VS = [c for c in X if not c.startswith("vs_")]
 
 
 def load():
@@ -109,6 +112,9 @@ def backtest(p):
             ev_mu = baseline(ev, stat).fillna(ev[stat].mean()).values
         ev_nr = fit(rows[rows.season < CURRENT_SEASON], stat, NO_REST, best).predict(ev).clip(0)
         ev_na = fit(rows[rows.season < CURRENT_SEASON], stat, NO_ABS, best).predict(ev).clip(0)
+        ev_nv = fit(rows[rows.season < CURRENT_SEASON], stat, NO_VS, "hgb").predict(ev).clip(0)  # same learner with/without
+        vs_gain = float(100 * (np.abs(ev_nv - ev[stat].values).mean() - np.abs(evs["hgb"] - ev[stat].values).mean())
+                        / np.abs(ev_nv - ev[stat].values).mean())
         err_a, err_m = np.abs(ev_na - ev[stat].values), np.abs(ev_mu_model - ev[stat].values)
         d_a = err_a - err_m
         disp, probs = choose_dispersion(stat in COUNT_STATS, cal_mu, cal_te[stat].values, ev_mu, ev[stat].values,
@@ -124,7 +130,7 @@ def backtest(p):
                        "gain_pct": float(100 * (np.mean(absb) - np.mean(np.abs(ev_mu - y))) / np.mean(absb)),
                        "t_vs_average": float(diff.mean() / (diff.std(ddof=1) / np.sqrt(len(diff)))),
                        "rest_gain_pct": float(100 * (np.mean(np.abs(ev_nr - y)) - np.mean(np.abs(ev_mu_model - y))) / np.mean(np.abs(ev_nr - y))),
-                       "teammate_gain_pct": float(100 * (err_a.mean() - err_m.mean()) / err_a.mean()),
+                       "opp_history_gain_pct": vs_gain, "teammate_gain_pct": float(100 * (err_a.mean() - err_m.mean()) / err_a.mean()),
                        "teammate_t": float(d_a.mean() / (d_a.std(ddof=1) / np.sqrt(len(d_a)))),
                        "inside_80pct_range": float(np.mean((y >= lo) & (y <= hi))), "dist": disp.dist,
                        "confident_picks": probs["confident_picks"], "confident_hit_rate": probs["confident_hit_rate"]})

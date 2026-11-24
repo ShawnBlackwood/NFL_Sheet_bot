@@ -154,6 +154,16 @@ def build():
     pg = pd.concat([pg, ewm_prior(pg, "player_id", FORM + ["starter", "pra"], "form_", HALFLIFE_PLAYER)], axis=1)
     for c in ("min", "pts", "reb", "ast"):
         pg[f"last5_{c}"] = pg.groupby("player_id")[c].transform(lambda s: s.shift(1).rolling(5, min_periods=2).mean())
+    # Same-opponent history: the player's average over his previous (up to 5) games against this opponent
+    # (all seasons), and how far that sits from his current form. vs_n says how much history there is.
+    pg = pg.sort_values(["player_id", "opp", "date", "game_id"]).reset_index(drop=True)
+    byopp = pg.groupby(["player_id", "opp"])
+    for c in ("min", "pts", "reb", "ast"):
+        pg[f"vs_{c}"] = byopp[c].transform(lambda s: s.shift(1).rolling(5, min_periods=1).mean())
+    pg["vs_n"] = byopp["pts"].transform(lambda s: s.shift(1).rolling(5, min_periods=1).count()).fillna(0)
+    for c in ("pts", "reb", "ast"):
+        pg[f"vs_{c}_diff"] = pg[f"vs_{c}"] - pg[f"form_{c}"]
+    pg = pg.sort_values(["player_id", "date", "game_id"]).reset_index(drop=True)
     pg["date_dt"] = pd.to_datetime(pg.date)
     played = pg[pg.played == True]  # noqa: E712
     prev_date = played.groupby("player_id").date_dt.shift(1)
