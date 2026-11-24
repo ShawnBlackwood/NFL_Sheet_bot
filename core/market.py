@@ -1,0 +1,102 @@
+"""Anchor model probabilities to the market, and check them against the closing price.
+
+Two ideas, shared by every sport:
+  blend(p_model, p_market, w)   move from the market price toward the model by a weight w on the log-odds scale.
+                                w = 0 is "trust the market", w = 1 is "trust the model". A model that disagrees with an efficient
+                                market is mostly wrong, so w is learned from graded history and pulled toward a cautious default
+                                until there is enough of it (weight()).
+  clv_table(...)                closing line value: did the market move toward the side the bot took after it took it? It needs far
+                                fewer bets than profit to show whether an edge is real."""
+import json
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+DEFAULT_W = 0.35   # cautious: a third of the way from the market to the model until history says otherwise
+PRIOR_N = 300      # graded rows that count as much as the default
+
+
+def logit(p):
+    p = np.clip(np.asarray(p, float), 0.01, 0.99)
+    return np.log(p / (1 - p))
+
+
+def sigmoid(x):
+    return 1 / (1 + np.exp(-np.asarray(x, float)))
+
+
+def blend(p_model, p_market, w):
+    """Probability after moving the fraction w of the way (in log-odds) from the market to the model."""
+    pm, pk = logit(p_model), logit(p_market)
+    return sigmoid(pk + w * (pm - pk))
+
+
+def log_loss(p, y):
+    p = np.clip(np.asarray(p, float), 0.01, 0.99)
+    y = np.asarray(y, float)
+    return float(-np.mean(y * np.log(p) + (1 - y) * np.log(1 - p)))
+
+
+def fit_weight(p_model, p_market, y) -> dict:
+    """The blend weight with the lowest log loss on graded results (pushes at 0.5 and missing values are dropped)."""
+    d = pd.DataFrame({"m": p_model, "k": p_market, "y": y}).dropna()
+    d = d[d.y.isin([0, 1])]
+    if len(d) < 30:
+        return {"n": len(d), "w_hat": None}
+    grid = np.arange(0, 1.51, 0.05)
+    losses = [log_loss(blend(d.m, d.k, w), d.y) for w in grid]
+    return {"n": int(len(d)), "w_hat": float(grid[int(np.argmin(losses))]), "ll_market": log_loss(d.k, d.y),
+            "ll_model": log_loss(d.m, d.y), "ll_best": float(min(losses))}
+
+
+def weight(path: Path, p_model, p_market, y, default: float = DEFAULT_W, save: bool = True) -> float:
+    """The blend weight to use now: the fitted one pulled toward the default by how little history there is.
+    Saved to `path` (JSON) so the sheet and later runs can report it."""
+    fit = fit_weight(p_model, p_market, y)
+    n, w_hat = fit["n"], fit.get("w_hat")
+    w = default if w_hat is None else float(np.clip((w_hat * n + default * PRIOR_N) / (n + PRIOR_N), 0.0, 1.0))
+    if save:
+        Path(path).write_text(json.dumps({**fit, "w": w, "default": default}))
+    return w
+
+
+def read_weight(path: Path, default: float = DEFAULT_W) -> float:
+    try:
+        return float(json.loads(Path(path).read_text())["w"])
+    except (OSError, ValueError, KeyError):
+        return default
+
+
+EDGE_BINS = [(-1.0, 0.0, "Bot disagreed the other way"), (0.0, 0.03, "0-3 pts"), (0.03, 0.06, "3-6 pts"),
+             (0.06, 0.10, "6-10 pts"), (0.10, 1.0, "10+ pts")]
+
+
+def clv_table(p0, price0, close_fair, result=None, entry_fair=None) -> pd.DataFrame:
+    """Closing line value by the size of the bot's edge when it first priced the side.
+
+    p0          the bot's chance for the side it would take, when first logged
+    price0      the price to buy that side then (0-1)
+    close_fair  the market's no-vig chance for that side at the last price before the game
+    result      1 / 0 for a graded win / loss (optional)
+    entry_fair  the no-vig chance at entry, when the closing figure is one too (default: price0). Compare like with like:
+                a buy price at entry against a midpoint at close would show the bid/ask spread as a fake loss.
+
+    CLV is close_fair - price0 in probability points: positive means the market later agreed with the bot."""
+    d = pd.DataFrame({"p0": p0, "price0": price0, "close": close_fair, "y": result if result is not None else np.nan,
+                      "entry": entry_fair if entry_fair is not None else price0}).dropna(subset=["p0", "price0", "close", "entry"])
+    if d.empty:
+        return pd.DataFrame()
+    d["edge0"] = d.p0 - d.price0
+    d["clv"] = d.close - d.entry
+    rows = []
+    for lo, hi, label in [(-1.0, 1.0, "All")] + EDGE_BINS:
+        s = d[(d.edge0 >= lo) & (d.edge0 < hi)] if label != "All" else d
+        if s.empty:
+            continue
+        g = s[s.y.isin([0, 1])]
+        rows.append({"Bot's edge when priced": label, "Sides": len(s), "Avg edge (pts)": round(100 * s.edge0.mean(), 1),
+                     "Avg CLV (pts)": round(100 * s.clv.mean(), 2), "Market moved our way %": round(100 * (s.clv > 0).mean(), 1),
+                     "Graded": len(g), "Won %": round(100 * g.y.mean(), 1) if len(g) else np.nan,
+                     "ROI at entry price %": round(100 * float(np.mean(np.where(g.y == 1, 1 / g.price0 - 1, -1))), 1) if len(g) else np.nan})
+    return pd.DataFrame(rows)

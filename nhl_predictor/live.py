@@ -15,6 +15,7 @@ import odds
 import publish
 from config import CURRENT_SEASON, MEMORY, OUTPUT, PROCESSED, RAW, SPREADSHEET_ID, STATS
 from core import gsheets, styling
+from core.market import blend, clv_table, read_weight, weight
 from core.polymarket import norm_name
 from core.slips import (INBOX_COLS, LEDGER_COLS, PLATFORMS, account_tab, balance, build_slips, ensure_columns, load_csv,
                         place_proposals, refresh_proposals, settle as settle_slips, slips_tab, write_picker_tabs)
@@ -53,7 +54,8 @@ def final_games() -> set:
 # ------------------------------------------------------------------ learner
 LOG_COLS = ["game_id", "date", "player_id", "player", "stat", "line", "p_over", "projection", "first_logged", "last_logged",
             "actual", "result"]
-GAME_COLS = ["game_id", "date", "away", "home", "p_home", "market_home", "first_logged", "last_logged", "result_home_win"]
+GAME_COLS = ["game_id", "date", "away", "home", "p_home", "market_home", "first_logged", "last_logged", "result_home_win",
+             "tip_utc", "p_home0", "market_home0"]  # *0 = the bot's chance and the market's midpoint when first logged
 
 
 def log_predictions(proj, dists, pred, edges, stamp):
@@ -84,28 +86,35 @@ def log_predictions(proj, dists, pred, edges, stamp):
         have = set(zip(log.game_id, log.player_id, log.stat))
         add = new[[(r.game_id, r.player_id, r.stat) not in have for r in new.itertuples()]]
         log = pd.concat([log, add.assign(first_logged=stamp)], ignore_index=True)[LOG_COLS]
-    # games
+    # games: the market figure is the no-vig midpoint, updated only before puck drop (so the last one is the closing price)
     gl = load_csv(GAME_LOG, GAME_COLS)
-    gl["game_id"] = gl.game_id.astype(str)
+    for c in GAME_COLS:
+        if c not in gl:
+            gl[c] = np.nan
+    gl["game_id"], gl["tip_utc"] = gl.game_id.astype(str), gl.tip_utc.astype(object)
+    gl["p_home0"], gl["market_home0"] = gl.p_home0.fillna(gl.p_home), gl.market_home0.fillna(gl.market_home)
     mk = {}
     if len(edges):
-        for e in edges[edges.Market.str.startswith("Moneyline")].itertuples():
-            mk.setdefault(str(e.game_id), []).append((e.Market.split(": ")[1], e._5 / 100))
+        for e in edges[edges.Market.str.startswith("Moneyline")].to_dict("records"):
+            mk.setdefault(str(e["game_id"]), []).append((e["Market"].split(": ")[1], e["Market %"] / 100))  # no-vig midpoint
     up = {g["game_id"]: g for g in json.loads((RAW / "upcoming.json").read_text())}
+    now = datetime.now(timezone.utc)
     for r in pred.itertuples():
         gid = str(r.game_id)
-        if gid in final or gid not in up:
+        if gid in final or gid not in up or datetime.fromisoformat(up[gid]["start_utc"].replace("Z", "+00:00")) <= now:
             continue
         hn = next(v["name"] for v in up[gid]["teams"].values() if v["home"])
         price = next((p for n, p in mk.get(gid, []) if n == hn), np.nan)
         if gid in set(gl.game_id):
             i = gl.index[gl.game_id == gid][0]
             if pd.isna(gl.loc[i, "result_home_win"]):
-                gl.loc[i, ["p_home", "last_logged"]] = [r.p_home, stamp]
+                gl.loc[i, ["p_home", "last_logged", "tip_utc"]] = [r.p_home, stamp, up[gid]["start_utc"]]
                 if price == price:
                     gl.loc[i, "market_home"] = price
+                    if pd.isna(gl.loc[i, "market_home0"]):
+                        gl.loc[i, "market_home0"] = price
         else:
-            gl.loc[len(gl)] = [gid, r.date, r.away, r.home, r.p_home, price, stamp, stamp, np.nan]
+            gl.loc[len(gl)] = [gid, r.date, r.away, r.home, r.p_home, price, stamp, stamp, np.nan, up[gid]["start_utc"], r.p_home, price]
     return log, gl
 
 
@@ -152,6 +161,20 @@ def accuracy_tab(log, gl) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def clv_tab(gl) -> pd.DataFrame:
+    """Closing line value of the side the bot favoured when it first priced each game (midpoints, pre-game only)."""
+    d = gl[gl.p_home0.notna() & gl.market_home0.notna() & gl.market_home.notna()].copy()
+    if d.empty:
+        return pd.DataFrame({"Note": ["No games logged with both an entry and a closing Polymarket price yet."]})
+    take_home = (d.p_home0.astype(float) - d.market_home0.astype(float)) >= 0
+    p0 = np.where(take_home, d.p_home0, 1 - d.p_home0)
+    entry = np.where(take_home, d.market_home0, 1 - d.market_home0)
+    close = np.where(take_home, d.market_home, 1 - d.market_home)
+    won = np.where(d.result_home_win.notna(), np.where(take_home, d.result_home_win == 1, d.result_home_win == 0), np.nan)
+    t = clv_table(p0, entry, close, won, entry)
+    return t if len(t) else pd.DataFrame({"Note": ["Not enough priced games yet."]})
+
+
 # ------------------------------------------------------------------- picker
 def score_legs(proj, dists, inbox, tips) -> pd.DataFrame:
     ch = Chances(proj, dists)
@@ -172,7 +195,7 @@ def score_legs(proj, dists, inbox, tips) -> pd.DataFrame:
         if not stat or hit.empty or hit.iloc[0][stat] != hit.iloc[0][stat]:
             continue
         p = hit.iloc[0]
-        p_over = ch.over(p.name, stat, line)
+        p_over = float(blend(ch.over(p.name, stat, line), 0.5, read_weight(MEMORY / "market_weight.json")))  # anchored to an even line
         pick = "OVER" if p_over >= 0.5 else "UNDER"
         rows.append({"game_id": str(p.game_id), "kickoff": tips.get(str(p.game_id), p.date + " 19:00"),
                      "player_id": str(p.player_id), "player": p["name"], "team": p.team, "opp": p.opp, "stat": stat,
@@ -227,7 +250,7 @@ def run_picker(proj, dists, inbox, stamp):
 styling.configure(
     tab_colors={**{t: styling.rgb(0.16, 0.45, 0.82) for t in ("Games vs Polymarket", "Book Lines", "Picker Slips")},
                 **{t: styling.rgb(0.93, 0.55, 0.13) for t in ("Game Predictions", "Player Projections", "Prop Ladders")},
-                **{t: styling.rgb(0.45, 0.47, 0.52) for t in ("Overview", "Backtest", "Prop Accuracy", "Model Comparison")}},
+                **{t: styling.rgb(0.45, 0.47, 0.52) for t in ("Overview", "Backtest", "Prop Accuracy", "Model Comparison", "CLV Report")}},
     frozen_cols={"Player Projections": 1, "Prop Ladders": 1, "Book Lines": 1, "Games vs Polymarket": 1, "Game Predictions": 3, "Picker Slips": 2, "Picker Account": 2,
                  "Picker Legs": 1})
 
@@ -236,7 +259,7 @@ def publish_sheet(tabs):
     sh = gsheets.open_sheet(SPREADSHEET_ID)
     write_picker_tabs(sh, tabs, INBOX_TAB, INBOX_COLS, SLIPS_TAB, list(STATS.values()))
     order = ["Overview", "Games vs Polymarket", "Book Lines", "Game Predictions", "Player Projections", "Prop Ladders", SLIPS_TAB, ACCOUNT_TAB, LEGS_TAB,
-             ACCURACY_TAB, "Backtest", "Model Comparison", INBOX_TAB]
+             ACCURACY_TAB, "CLV Report", "Backtest", "Model Comparison", INBOX_TAB]
     ids = {ws.title: ws.id for ws in sh.worksheets()}
     sh.batch_update({"requests": [{"updateSheetProperties": {"properties": {"sheetId": ids[n], "index": i}, "fields": "index"}}
                                   for i, n in enumerate(order) if n in ids]})
@@ -250,6 +273,9 @@ def main():
     log, gl = grade(log, gl)
     log.to_csv(LOG_FILE, index=False, compression="gzip")
     gl.to_csv(GAME_LOG, index=False, compression="gzip")
+    g = gl[gl.result_home_win.notna() & gl.p_home0.notna() & gl.market_home0.notna()]
+    w = weight(MEMORY / "market_weight.json", g.p_home0.astype(float), g.market_home0.astype(float), g.result_home_win.astype(float))
+    print(f"Learner: market weight {w:.2f} (graded games with a Polymarket price: {len(g)})")
     configured = gsheets.sheets_configured(SPREADSHEET_ID)
     if configured:
         inbox = gsheets.read_tab(gsheets.open_sheet(SPREADSHEET_ID), INBOX_TAB)
@@ -258,7 +284,7 @@ def main():
         inbox = load_csv(LOCAL_INBOX, INBOX_COLS)
     slips, ledger, legs = run_picker(proj, dists, inbox, stamp)
     tabs = {**analysis, SLIPS_TAB: slips_tab(slips), ACCOUNT_TAB: account_tab(slips, ledger), LEGS_TAB: legs_tab(legs),
-            ACCURACY_TAB: accuracy_tab(log, gl)}
+            ACCURACY_TAB: accuracy_tab(log, gl), "CLV Report": clv_tab(gl)}
     for name, df in tabs.items():
         df.to_csv(OUTPUT / f"{name.lower().replace(' ', '_')}.csv", index=False)
     if configured:

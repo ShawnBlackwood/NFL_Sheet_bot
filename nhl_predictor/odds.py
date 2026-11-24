@@ -10,7 +10,8 @@ from datetime import datetime, timedelta, timezone
 import pandas as pd
 import requests
 
-from config import RAW, STATS
+from config import MEMORY, RAW, STATS
+from core.market import blend, read_weight
 from core.polymarket import norm_name
 
 BASE = "https://api.the-odds-api.com/v4/sports/icehockey_nhl"
@@ -115,27 +116,31 @@ def book_lines_tab(snap, proj, chances) -> pd.DataFrame:
     if d.empty:
         return pd.DataFrame({"Note": ["No book prop lines matched an upcoming game right now (lines usually post a day ahead)."]})
     out = []
+    w = read_weight(MEMORY / "market_weight.json")  # learned: how far the bot's number is moved from the market's
     for r in d.itertuples():
         p_over = chances.over(r.ix, r.stat, r.Line)
         if r.dfs:
+            p_over = float(blend(p_over, 0.5, w))  # a pick'em line is set near even odds: anchor there
             side, p = ("Over", p_over) if p_over >= 0.5 else ("Under", 1 - p_over)
             out.append({"Player": r.Player, "Team": r.Team, "Opp": r.Opp, "Date": r.Date, "Stat": STATS[r.stat], "Book": r.Book,
                         "Line": r.Line, "Over Price": "", "Under Price": "", "Bot Over %": round(100 * p_over, 1), "Best Side": side,
                         "Bot Chance %": round(100 * p, 1), "Edge (pts)": round(100 * (p - 0.542), 1),
-                        "Note": "pick'em: edge vs the 54.2% per-leg break-even of a 6-pick Flex"})
+                        "Note": "pick'em, anchored to an even line: edge vs the 54.2% per-leg break-even of a 6-pick Flex"})
         elif r.over is not None and r.under is not None:
             po, pu = american_prob(r.over), american_prob(r.under)
             fair_o = po / (po + pu)
+            raw_over = p_over
+            p_over = float(blend(p_over, fair_o, w))  # anchored to the book's no-vig price
             side, p, fair = ("Over", p_over, fair_o) if p_over - fair_o >= (1 - p_over) - (1 - fair_o) else ("Under", 1 - p_over, 1 - fair_o)
             price = r.over if side == "Over" else r.under
             out.append({"Player": r.Player, "Team": r.Team, "Opp": r.Opp, "Date": r.Date, "Stat": STATS[r.stat], "Book": r.Book,
-                        "Line": r.Line, "Over Price": f"{r.over:+d}", "Under Price": f"{r.under:+d}", "Bot Over %": round(100 * p_over, 1),
+                        "Line": r.Line, "Over Price": f"{r.over:+d}", "Under Price": f"{r.under:+d}", "Bot Over %": round(100 * raw_over, 1),
                         "Best Side": side, "Bot Chance %": round(100 * p, 1), "Edge (pts)": round(100 * (p - fair), 1),
-                        "Note": f"edge vs the book's no-vig price ({price:+d} quoted)"})
+                        "Note": f"anchored to the book's no-vig price; edge vs that price ({price:+d} quoted)"})
     df = pd.DataFrame(out)
     if df.empty:
         return pd.DataFrame({"Note": ["Books are posting lines, but none with both prices matched yet."]})
-    df["Note"] = [("Edge over 8 points: more often a model miss than an opportunity; " if e > 8 else "") + n
+    df["Note"] = [("Still over 8 points after anchoring: check the lineup; " if e > 8 else "") + n
                   for e, n in zip(df["Edge (pts)"], df.Note)]
     return df.sort_values("Edge (pts)", ascending=False).reset_index(drop=True)
 

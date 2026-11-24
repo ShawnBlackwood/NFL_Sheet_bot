@@ -1,12 +1,13 @@
 """Compare the model's projections with live Polymarket NBA player-prop prices (before fees)."""
-from datetime import datetime
+from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
 
-from config import POLYMARKET_PROPS, RAW, STATS
+from config import MEMORY, POLYMARKET_PROPS, RAW, STATS
 from sim import Chances
+from core.market import blend, read_weight
 from core.polymarket import load_snapshot, norm_name
 
 ET = ZoneInfo("America/New_York")
@@ -29,7 +30,9 @@ def polymarket_props():
             if bid is None or ask is None or not gs or m.get("line") is None:
                 continue
             start = datetime.fromisoformat(gs.replace(" ", "T").replace("+00", "+00:00")).astimezone(ET)
-            rows.append({"name": m["question"].split(":")[0], "key": norm_name(m["question"].split(":")[0]),
+            if start <= datetime.now(timezone.utc).astimezone(ET):
+                continue  # in-play prices are not pre-game prices: never show, log or learn from them
+            rows.append({"name": m["question"].split(":")[0], "start_utc": start.astimezone(timezone.utc).isoformat(), "key": norm_name(m["question"].split(":")[0]),
                          "stat": stat, "line": float(m["line"]), "over_price": float(ask), "under_price": float(1 - bid),
                          "date": start.date().isoformat(), "start_et": start.strftime("%a %-I:%M %p"),
                          "liquidity": round(m["liquidityNum"]) if m.get("liquidityNum") is not None else None, "volume": m.get("volumeNum")})
@@ -42,6 +45,7 @@ def edges(proj: pd.DataFrame, dists: dict, injuries: pd.DataFrame) -> pd.DataFra
         return pd.DataFrame()
     proj = proj.assign(key=proj.player.map(norm_name))
     chances = Chances(proj, dists)
+    w = read_weight(MEMORY / "market_weight.json")  # how far the bot's number is moved from the market's (learned)
     out = []
     for r in pm.itertuples():
         hit = proj[(proj.key == r.key) & (proj.date == r.date)]
@@ -50,10 +54,13 @@ def edges(proj: pd.DataFrame, dists: dict, injuries: pd.DataFrame) -> pd.DataFra
         p = hit.iloc[0]
         disp, use_model = dists[r.stat]
         p_over = chances.over(hit.index[0], r.stat, r.line)
-        for side, prob, price in (("Over", p_over, r.over_price), ("Under", 1 - p_over, r.under_price)):
+        mid = (r.over_price + 1 - r.under_price) / 2  # the market's own chance of Over (bid/ask midpoint)
+        for side, prob, price, mkt in (("Over", p_over, r.over_price, mid), ("Under", 1 - p_over, r.under_price, 1 - mid)):
+            adj = float(blend(prob, mkt, w))
             out.append({"Player": p.player, "Team": p.team, "Opp": p.opp, "Date": r.date, "Tip (ET)": r.start_et,
                         "Stat": STATS[r.stat], "Line": r.line, "Side": side, "Bot Chance %": round(100 * prob, 1),
-                        "Price ¢": round(100 * price, 1), "Edge (pts)": round(100 * (prob - price), 1),
+                        "Adjusted Chance %": round(100 * adj, 1), "Price ¢": round(100 * price, 1),
+                        "Edge (pts)": round(100 * (adj - price), 1), "Raw Edge (pts)": round(100 * (prob - price), 1),
                         "Projection": round(float(p[r.stat]), 1), "Source": dists["_methods"][r.stat] if use_model else "recent average",
                         "Liquidity $": r.liquidity, "player_id": p.player_id})
     df = pd.DataFrame(out)
@@ -63,5 +70,5 @@ def edges(proj: pd.DataFrame, dists: dict, injuries: pd.DataFrame) -> pd.DataFra
     df["Injury Report"] = df.player_id.map(inj).fillna("")
     df = df[~df["Injury Report"].isin(["Out"])]  # a player ruled out has no prop
     df = df[df["Price ¢"].between(5, 95) & (df["Liquidity $"].fillna(0) >= MIN_LIQUIDITY)]
-    df["Note"] = np.where(df["Edge (pts)"] > MAX_TRUSTED_EDGE, "Edge over 8 points: more often a model miss than an opportunity", "")
+    df["Note"] = np.where(df["Raw Edge (pts)"] > MAX_TRUSTED_EDGE, "Raw gap over 8 points: more often a model miss than an opportunity", "")
     return df.sort_values("Edge (pts)", ascending=False).reset_index(drop=True).drop(columns="player_id")

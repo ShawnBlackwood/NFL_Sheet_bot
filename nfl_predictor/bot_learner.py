@@ -43,6 +43,8 @@ MIN_GAIN = 0.001         # required average improvement in log score per predict
 RETUNE_EVERY = timedelta(days=6)
 PROMOTE_MARGIN = 0.01    # a setting must beat the default's error by at least 1% ...
 PROMOTE_T = 2.0          # ... and the gain must be statistically clear (paired t-stat on held-out games)
+from core.market import DEFAULT_W, blend, clv_table, weight  # noqa: E402
+
 MAX_TRUSTED_EDGE = 0.15  # bigger gaps vs the market are far more often model error than opportunity
 # Best Bets are stricter. On Week 11 Sunday (367 pre-game prices with 3+ points of edge) the bigger the
 # claimed edge the worse it did: 3-6 pts won 54%, 6-10 pts 48%, 10-15 pts 43% (the market priced
@@ -62,7 +64,7 @@ CANDIDATES = [
     {"name": "gbm-d3-reg", "params": {"max_iter": 400, "min_samples_leaf": 60, "l2_regularization": 5.0}, "decay": 0.85},
 ]
 DEFAULT_DECISIONS = {"min_edge_game": 0.03, "min_edge_prop": 0.06, "kelly_fraction": 0.25, "max_stake": 0.02,
-                     "max_exposure": 0.10, "pp_margin": 0.02, "log": []}
+                     "max_exposure": 0.10, "pp_margin": 0.02, "market_weight": DEFAULT_W, "log": []}
 
 
 # ------------------------------------------------------------------ storage
@@ -351,11 +353,18 @@ def grade(st):
 def update_decisions(st):
     """Tighten or loosen bet thresholds based on the real track record, at most once a week."""
     dec = st["decisions"]
+    mb = load("markets")
+    if len(mb) and "result" in mb and mb.result.notna().any():
+        # How far to trust the model against the market: fitted on every graded pre-game price, pulled toward a cautious default.
+        g = mb[mb.result.isin([0, 1]) & mb.entry_prob.notna() & mb.entry_price.notna()]
+        old_w = dec.get("market_weight", DEFAULT_W)
+        dec["market_weight"] = weight(MEMORY / "market_weight.json", g.entry_prob, g.entry_price, g.result)
+        if abs(dec["market_weight"] - old_w) > 0.05:
+            print(f"Learner decision: market_weight {old_w:.2f} -> {dec['market_weight']:.2f} (n={len(g)} graded prices)")
     last = dec.get("last_update")
     if last and now_utc() - datetime.fromisoformat(last) < timedelta(days=6):
         return
     notes = []
-    mb = load("markets")
     if len(mb) and "rec_price" in mb and "result" in mb:
         rec = mb[mb.rec_price.notna() & mb.result.notna()]
         for kind, key in [("game", "min_edge_game"), ("prop", "min_edge_prop")]:
@@ -405,11 +414,17 @@ def best_bets(edges: pd.DataFrame, dec: dict) -> pd.DataFrame:
         return pd.DataFrame()
     e = edges.copy()
     game = e.type != "Player Prop"
+    # Anchor to the market: the stake and the bet's expected value use a probability moved only part of the way from the
+    # price toward the model (weight learned from graded history), not the raw model number. The learned thresholds below
+    # still judge the raw gap, and the anchored edge must stay positive.
+    e["model_raw"], e["edge_raw"] = e.model_prob, e.edge
+    e["model_prob"] = blend(e.model_raw, e.price, dec.get("market_weight", DEFAULT_W))
+    e["edge"] = e.model_prob - e.price
     # An edge bigger than MAX_TRUSTED_EDGE against a real market is usually a model miss.
     prop_floor = max(dec["min_edge_prop"], PROP_EDGE_FLOOR)
-    ok = (e.edge <= MAX_BET_EDGE) & (
-        (game & (e.edge >= dec["min_edge_game"]) & (e.liquidity >= POLYMARKET_MIN_LIQUIDITY)) |
-        (~game & (e.edge >= prop_floor) & (e.liquidity >= PROP_MIN_LIQUIDITY_BEST)))
+    ok = (e.edge_raw <= MAX_BET_EDGE) & (e.edge >= 0.01) & (
+        (game & (e.edge_raw >= dec["min_edge_game"]) & (e.liquidity >= POLYMARKET_MIN_LIQUIDITY)) |
+        (~game & (e.edge_raw >= prop_floor) & (e.liquidity >= PROP_MIN_LIQUIDITY_BEST)))
     e = e[ok].copy()
     if e.empty:
         return e
@@ -551,6 +566,13 @@ def report(st) -> pd.DataFrame:
                 float(100 * np.nanmean(r.last_price - r.rec_price)) if r.last_price.notna().any() else None, 0.0,
                 "positive = market moved toward the model (pre-game prices only)")
 
+    if len(mb) and "last_price" in mb:
+        t = mb[mb.entry_prob.notna() & mb.entry_price.notna() & mb.last_price.notna()]
+        t = t[t.entry_prob > t.entry_price]  # the side the bot would have taken
+        ct = clv_table(t.entry_prob, t.entry_price, t.last_price, t.result if "result" in t else None)
+        for r in ct.itertuples(index=False):
+            add("Closing line", f"Bot's edge: {r[0]}", int(r[1]), "Avg CLV (cents)", float(r[3]), 0.0,
+                f"market moved our way {r[4]:.0f}% of the time; graded win rate {r[6]}%, ROI {r[7]}% at the entry price")
     for key, v in sorted(st["registry"].items()):
         add("Models (champion)", key, None, v.get("metric", "MAE"), v.get("score"),
             min(v.get("scores", {}).values()) if v.get("scores") else None,
@@ -561,6 +583,8 @@ def report(st) -> pd.DataFrame:
         add("Suggested picks", item, n, "Hit rate", float(hit), float(lean),
             "benchmark: the model's average lean; 2-pick Power break-even is 57.7%")
     dec = st["decisions"]
+    add("Decisions", "Market weight (0 = trust the price, 1 = trust the model)", None, "weight", dec.get("market_weight", DEFAULT_W), None,
+        "fitted on graded prices; stakes and expected value use the model moved only this far from the market price")
     add("Decisions", "Min edge, game markets", None, "threshold", dec["min_edge_game"], None, "learned from results and CLV")
     add("Decisions", "Min edge, player props", None, "threshold", dec["min_edge_prop"], None, "learned from results and CLV")
     add("Decisions", "PrizePicks safety margin", None, "added to break-even", dec["pp_margin"], None,
