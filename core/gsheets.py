@@ -73,3 +73,38 @@ def clean(df) -> list[list]:
             return "'" + v  # keep dates and times as text: Sheets would otherwise turn them into serial numbers
         return v.item() if isinstance(v, np.generic) else v
     return [[cell(v) for v in row] for row in df.astype(object).values.tolist()]
+
+
+def write_tabs(sh, tabs: dict):
+    """Write DataFrames to a Google Sheet, one tab each (created if missing), with the shared styling. Values are replaced in a few
+    batched calls; nothing else in the sheet is touched."""
+    from core import styling as S
+    existing = {ws.title: ws for ws in sh.worksheets()}
+    new = [n for n in tabs if n not in existing]
+    if new:
+        sh.batch_update({"requests": [{"addSheet": {"properties": {"title": n}}} for n in new]})
+        existing = {ws.title: ws for ws in sh.worksheets()}
+    sh.values_batch_clear(body={"ranges": [f"'{n}'" for n in tabs]})
+    req = []
+    for name, df in tabs.items():
+        ws = existing[name]
+        rows, cols = len(df) + 1, max(len(df.columns), 1)
+        req += [{"updateSheetProperties": {"properties": {"sheetId": ws.id, "gridProperties": {
+                    "rowCount": max(rows + 1, 50), "columnCount": max(cols, 10), "frozenRowCount": 1}},
+                    "fields": "gridProperties.rowCount,gridProperties.columnCount,gridProperties.frozenRowCount"}},
+                {"repeatCell": {"range": grid(ws.id, 0, 1, 0, cols), "cell": {"userEnteredFormat": HEADER_FMT},
+                                "fields": "userEnteredFormat.textFormat,userEnteredFormat.backgroundColor"}},
+                {"repeatCell": {"range": grid(ws.id, 1, max(rows + 1, 50), 0, max(cols, 10)),
+                                "cell": {"userEnteredFormat": {}}, "fields": "userEnteredFormat.numberFormat"}}]
+    sh.batch_update({"requests": req})
+    sh.values_batch_update(body={"valueInputOption": "USER_ENTERED", "data": [
+        {"range": f"'{n}'!A1", "values": [list(df.columns)] + clean(S.blank_repeats(n, df))} for n, df in tabs.items()]})
+    meta = S.sheet_metadata(sh)
+    style = []
+    for name, df in tabs.items():
+        sid = existing[name].id
+        style += S.style_requests(sid, name, df, meta.get(sid))
+    try:
+        sh.batch_update({"requests": style})
+    except Exception as e:  # styling must never stop the data from being saved
+        print(f"WARNING: sheet styling failed: {e}")

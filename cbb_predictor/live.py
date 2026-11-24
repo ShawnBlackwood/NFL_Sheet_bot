@@ -1,0 +1,230 @@
+"""College basketball live bot: builds every tab, logs each prediction before the game, grades it from the final period scores, tracks closing
+line value against Polymarket, and writes the Google Sheet.
+
+    python run_all.py && python live.py
+
+Tabs (CBB = men's, two halves; WCBB = women's, four quarters):
+  <league> Full Game        every game in the next 3 days: expected points, fair spread, fair total, win chance
+  CBB Halves / WCBB Quarters & Halves   the same for each half (and quarter), one row per game and segment
+  Games vs Polymarket       moneylines, spreads and totals priced against the model, anchored to the market
+  Prediction Accuracy, CLV Report, Backtest, Overview"""
+from datetime import datetime, timezone
+
+import numpy as np
+import pandas as pd
+
+import markets
+import model
+from config import HORIZON_DAYS, LEAGUES, MEMORY, OUTPUT, PROCESSED, SPREADSHEET_ID
+from core import gsheets, styling
+from core.market import clv_table, weight
+from markets import ET
+
+LOG_FILE = MEMORY / "pred_log.csv.gz"
+LOG_COLS = ["league", "game_id", "segment", "date", "home", "away", "tip_utc", "margin0", "total0", "p_home0", "margin", "total", "p_home",
+            "market_home0", "market_home", "first_logged", "last_logged", "act_margin", "act_total"]
+
+
+def now_utc():
+    return datetime.now(timezone.utc)
+
+
+def tip_label(utc):
+    return datetime.fromisoformat(utc.replace("Z", "+00:00")).astimezone(ET).strftime("%a %-I:%M %p")
+
+
+def fair_spread(margin):
+    """The home team's fair spread as books write it: negative when the home team is favoured."""
+    return -np.round(margin * 2) / 2
+
+
+# ------------------------------------------------------------------ tabs
+def game_tab(pred, league):
+    d = pred[(pred.segment == "Full Game") & (pred.league == league)].sort_values(["start_utc", "game_id"])
+    if d.empty:
+        return pd.DataFrame({"Note": ["No upcoming games in the next few days."]})
+    return pd.DataFrame({"Date": d.date, "Tip (ET)": d.start_utc.map(tip_label), "Away": d.away, "Home": d.home,
+                         "Venue": np.where(d.neutral == 1, "Neutral", "Home court"),
+                         "Rank Away": d.rank_a.where(d.rank_a < 99).astype("Int64"), "Rank Home": d.rank_h.where(d.rank_h < 99).astype("Int64"),
+                         "Exp Pts Away": d.pts_away.round(1), "Exp Pts Home": d.pts_home.round(1),
+                         "Fair Spread (Home)": fair_spread(d.margin), "Fair Total": (np.round(d.total * 2) / 2),
+                         "Home Win %": (100 * d.p_home).round(1), "Away Win %": (100 * (1 - d.p_home)).round(1),
+                         "Likely Winner": np.where(d.p_home >= 0.5, d.home, d.away)})
+
+
+def segment_tab(pred, league):
+    d = pred[(pred.league == league) & (pred.segment != "Full Game")].copy()
+    if d.empty:
+        return pd.DataFrame({"Note": ["No upcoming games in the next few days."]})
+    order = {s: i for i, s in enumerate(LEAGUES[league]["segments"])}
+    d["_o"] = d.segment.map(order)
+    d = d.sort_values(["start_utc", "game_id", "_o"])
+    return pd.DataFrame({"Date": d.date, "Tip (ET)": d.start_utc.map(tip_label), "Game": d.away + " at " + d.home, "Segment": d.segment,
+                         "Exp Pts Away": d.pts_away.round(1), "Exp Pts Home": d.pts_home.round(1),
+                         "Fair Spread (Home)": fair_spread(d.margin), "Fair Total": (np.round(d.total * 2) / 2),
+                         "Home Lead %": (100 * d.p_home).round(1), "Away Lead %": (100 * (1 - d.p_home)).round(1),
+                         "Leader": np.where(d.p_home >= 0.5, d.home, d.away)})
+
+
+def overview_tab(bt):
+    c, w = bt[bt.League == "CBB"].set_index("Segment"), bt[bt.League == "WCBB"].set_index("Segment")
+    rows = [
+        ["Sheet", f"College basketball · built {datetime.now(ET):%Y-%m-%d %H:%M} ET · Division I, men's (CBB) and women's (WCBB)"],
+        ["What it is", "Team-level only: expected points for each side, then the fair spread, fair total and winner for the full game and for each "
+                       "segment (CBB: two halves; WCBB: four quarters and the two halves). No player props."],
+        ["", ""],
+        ["Ratings", "Every team has an offence and a defence rating (points above or below average) updated after each game from the score against "
+                    "what the ratings expected, so a big win over a weak team moves little. College teams play very uneven schedules, so raw "
+                    "averages mislead. Ratings carry over almost fully between seasons (team quality persists)."],
+        ["Segments", "A gradient-boosted model predicts each team's points in each half (CBB) or quarter (WCBB) and the full game from the ratings, "
+                     "recent form, rest, venue (neutral court or not) and AP rank. Spread, total and winner follow from the margin and total, "
+                     "with error sizes measured on last season (so every line can be priced, not just the fair one)."],
+        ["Back-test (2026-27, unseen games)", f"Full game: CBB picks {c.loc['Full Game', 'Winner right %']}% of winners, margin miss {c.loc['Full Game', 'Margin miss']} "
+                                              f"vs {c.loc['Full Game', 'Margin miss (naive)']} for a naive guess; WCBB {w.loc['Full Game', 'Winner right %']}% and "
+                                              f"{w.loc['Full Game', 'Margin miss']} vs {w.loc['Full Game', 'Margin miss (naive)']}. Totals improve only modestly "
+                                              f"({c.loc['Full Game', 'Total miss']} vs {c.loc['Full Game', 'Total miss (naive)']} for CBB). Many games are mismatches, so "
+                                              "winner accuracy overstates what beating a sportsbook takes; compare with Polymarket in Games vs Polymarket."],
+        ["", ""],
+        ["Games vs Polymarket", "Polymarket's moneyline, spread and total prices for both leagues against the model, with the bot's chance moved only part "
+                                "of the way from the market toward the model (weight learned from graded games, cautious until there is history). "
+                                "Edges over 8 points before anchoring are flagged: usually a model miss, thin ratings early in the season, or a team match. "
+                                "Polymarket lists full games only, so halves and quarters have no market to compare."],
+        ["Prediction Accuracy", "Every prediction is logged before the game and graded from the final period scores: winner right %, margin and total error."],
+        ["CLV Report", "Did Polymarket's price move toward the side the bot favoured after it first priced the game?"],
+        ["Important", "Early-season ratings are thin (few games). Check injuries and lineups, and only bet what you can afford to lose."],
+    ]
+    return pd.DataFrame(rows, columns=["Item", "Detail"])
+
+
+# ----------------------------------------------------------- learner
+def log_predictions(pred, edges_all, stamp):
+    log = pd.read_csv(LOG_FILE, low_memory=False) if LOG_FILE.exists() else pd.DataFrame(columns=LOG_COLS)
+    for c in LOG_COLS:
+        if c not in log:
+            log[c] = np.nan
+    log["game_id"], log["tip_utc"] = log.game_id.astype(str), log.tip_utc.astype(object)
+    mk = {}
+    if len(edges_all):
+        for e in edges_all[edges_all.Market.str.startswith("Moneyline")].to_dict("records"):
+            mk.setdefault(str(e["game_id"]), []).append((e["Market"].split(": ")[1], e["Market %"] / 100))
+    key = {(r.league, r.game_id, r.segment): i for i, r in zip(log.index, log.itertuples())}
+    now = now_utc()
+    new = []
+    for r in pred.itertuples():
+        if datetime.fromisoformat(r.start_utc.replace("Z", "+00:00")) <= now:
+            continue  # pre-game only: the last price seen before the tip is the closing price
+        market = np.nan
+        if r.segment == "Full Game":
+            market = next((p for n, p in mk.get(r.game_id, []) if markets.overlap(n, r.home) > markets.overlap(n, r.away)), np.nan)
+        k = (r.league, r.game_id, r.segment)
+        if k in key:
+            i = key[k]
+            if pd.isna(log.loc[i, "act_margin"]):
+                log.loc[i, ["margin", "total", "p_home", "last_logged", "tip_utc"]] = [r.margin, r.total, r.p_home, stamp, r.start_utc]
+                if market == market:
+                    log.loc[i, "market_home"] = market
+                    if pd.isna(log.loc[i, "market_home0"]):
+                        log.loc[i, "market_home0"] = market
+        else:
+            new.append({"league": r.league, "game_id": r.game_id, "segment": r.segment, "date": r.date, "home": r.home, "away": r.away,
+                        "tip_utc": r.start_utc, "margin0": r.margin, "total0": r.total, "p_home0": r.p_home, "margin": r.margin, "total": r.total,
+                        "p_home": r.p_home, "market_home0": market, "market_home": market, "first_logged": stamp, "last_logged": stamp})
+    return pd.concat([log, pd.DataFrame(new)], ignore_index=True)[LOG_COLS] if new else log[LOG_COLS]
+
+
+def grade(log):
+    for league in LEAGUES:
+        d = model.load(league)
+        d = d[d.played == True].set_index(d[d.played == True].game_id.astype(str))  # noqa: E712
+        defs, base = model.segment_defs(league), model.base_targets(league)
+        sub = log[(log.league == league) & log.act_margin.isna()]
+        for i, r in sub.iterrows():
+            if r.game_id not in d.index:
+                continue
+            g = d.loc[r.game_id]
+            ah = sum(g[base[p][0]] for p in defs[r.segment])
+            aa = sum(g[base[p][1]] for p in defs[r.segment])
+            log.loc[i, ["act_margin", "act_total"]] = [ah - aa, ah + aa]
+    return log
+
+
+def accuracy_tab(log) -> pd.DataFrame:
+    g = log[log.act_margin.notna()]
+    if g.empty:
+        return pd.DataFrame({"Note": ["Nothing graded yet. Every prediction is logged before the game, then graded from the final period scores "
+                                      "as games finish; this tab fills in then."]})
+    rows = []
+    for (lg, seg), d in g.groupby(["league", "segment"], sort=False):
+        d = d[d.act_margin != 0]
+        won = (d.act_margin > 0).astype(float)
+        m = d[d.market_home0.notna()]
+        rows.append({"League": LEAGUES[lg]["label"], "Segment": seg, "Graded": len(d),
+                     "Winner right %": round(100 * np.mean((d.p_home0 > 0.5) == (won == 1)), 1),
+                     "Margin miss": round(float((d.act_margin - d.margin0).abs().mean()), 2),
+                     "Total miss": round(float((d.act_total - d.total0).abs().mean()), 2),
+                     "Bot Brier": round(float(((d.p_home0 - won) ** 2).mean()), 4),
+                     "Polymarket Brier": round(float(((m.market_home0 - (m.act_margin > 0).astype(float)) ** 2).mean()), 4) if len(m) else np.nan})
+    return pd.DataFrame(rows)
+
+
+def clv_tab(log) -> pd.DataFrame:
+    d = log[(log.segment == "Full Game") & log.market_home0.notna() & log.market_home.notna()]
+    if d.empty:
+        return pd.DataFrame({"Note": ["No games logged with both an entry and a closing Polymarket price yet."]})
+    take_home = (d.p_home0 - d.market_home0) >= 0
+    p0 = np.where(take_home, d.p_home0, 1 - d.p_home0)
+    entry = np.where(take_home, d.market_home0, 1 - d.market_home0)
+    close = np.where(take_home, d.market_home, 1 - d.market_home)
+    won = np.where(d.act_margin.notna(), np.where(take_home, d.act_margin > 0, d.act_margin < 0), np.nan)
+    t = clv_table(p0, entry, close, won, entry)
+    return t if len(t) else pd.DataFrame({"Note": ["Not enough priced games yet."]})
+
+
+# ------------------------------------------------------------------ sheet
+styling.configure(
+    tab_colors={**{t: styling.rgb(0.16, 0.45, 0.82) for t in ("CBB Full Game", "WCBB Full Game", "Games vs Polymarket")},
+                **{t: styling.rgb(0.93, 0.55, 0.13) for t in ("CBB Halves", "WCBB Quarters & Halves")},
+                **{t: styling.rgb(0.45, 0.47, 0.52) for t in ("Overview", "Backtest", "Prediction Accuracy", "CLV Report")}},
+    frozen_cols={"CBB Full Game": 4, "WCBB Full Game": 4, "CBB Halves": 3, "WCBB Quarters & Halves": 3, "Games vs Polymarket": 3})
+ORDER = ["Overview", "CBB Full Game", "CBB Halves", "WCBB Full Game", "WCBB Quarters & Halves", "Games vs Polymarket", "Prediction Accuracy",
+         "CLV Report", "Backtest"]
+
+
+def main():
+    stamp = now_utc().strftime("%Y-%m-%d %H:%M")
+    bt = pd.read_csv(PROCESSED / "backtest.csv")
+    frames, edge_frames = [], []
+    cutoff = (datetime.now(ET) + pd.Timedelta(days=HORIZON_DAYS)).date().isoformat()
+    for league in LEAGUES:
+        p = model.project(league)
+        p = p[p.date <= cutoff] if len(p) else p
+        frames.append(p)
+        edge_frames.append(markets.edges(league, p[p.segment == "Full Game"]) if len(p) else pd.DataFrame())
+    pred = pd.concat(frames, ignore_index=True)
+    edges_all = pd.concat([e for e in edge_frames if len(e)], ignore_index=True) if any(len(e) for e in edge_frames) else pd.DataFrame()
+    log = grade(log_predictions(pred, edges_all, stamp))
+    log.to_csv(LOG_FILE, index=False, compression="gzip")
+    g = log[(log.segment == "Full Game") & log.act_margin.notna() & log.market_home0.notna()]
+    w = weight(MEMORY / "market_weight.json", g.p_home0, g.market_home0, (g.act_margin > 0).astype(float))
+    print(f"Learner: market weight {w:.2f} (graded games with a Polymarket price: {len(g)})")
+    e_tab = (edges_all.drop(columns=["game_id", "tip_utc", "_type", "Market %"]) if len(edges_all)
+             else pd.DataFrame({"Note": ["No live Polymarket college basketball prices matched an upcoming game right now."]}))
+    tabs = {"Overview": overview_tab(bt), "CBB Full Game": game_tab(pred, "cbb"), "CBB Halves": segment_tab(pred, "cbb"),
+            "WCBB Full Game": game_tab(pred, "wcbb"), "WCBB Quarters & Halves": segment_tab(pred, "wcbb"),
+            "Games vs Polymarket": e_tab, "Prediction Accuracy": accuracy_tab(log), "CLV Report": clv_tab(log),
+            "Backtest": bt}
+    for name, df in tabs.items():
+        df.to_csv(OUTPUT / f"{name.lower().replace(' ', '_').replace('&', 'and')}.csv", index=False)
+    if gsheets.sheets_configured(SPREADSHEET_ID):
+        sh = gsheets.open_sheet(SPREADSHEET_ID)
+        gsheets.write_tabs(sh, tabs)
+        ids = {ws.title: ws.id for ws in sh.worksheets()}
+        sh.batch_update({"requests": [{"updateSheetProperties": {"properties": {"sheetId": ids[n], "index": i}, "fields": "index"}}
+                                      for i, n in enumerate(ORDER) if n in ids]})
+        print("Sheets: updated", ", ".join(tabs))
+    else:
+        print("Sheets: not configured (set CBB_SPREADSHEET_ID and credentials); wrote CSVs to data/output")
+
+
+if __name__ == "__main__":
+    main()

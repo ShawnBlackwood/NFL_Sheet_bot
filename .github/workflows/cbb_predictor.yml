@@ -1,0 +1,84 @@
+name: College Basketball Predictor
+
+# Collects every Division I game (men's and women's, with per-period scores) and Polymarket prices, back-tests and projects each
+# game's winner, spread and total by half or quarter and for the full game, logs and grades the predictions, updates the Google Sheet.
+on:
+  schedule:
+    - cron: '31 13 * * *'        # morning: grade last night, refresh projections
+    - cron: '41 19,22 * * *'     # afternoon / evening: fresh lines before tip-off
+  workflow_dispatch:
+
+concurrency:
+  group: cbb-predictor
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CBB_MEMORY_DIR: ${{ github.workspace }}/model-memory
+      CBB_SPREADSHEET_ID: ${{ vars.CBB_SPREADSHEET_ID || '1fJlLFCvRAYqsyBfKhJpy8Ypssqbqz4qKpBN4co_YGws' }}
+    defaults:
+      run:
+        working-directory: cbb_predictor
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: cbb_predictor/requirements.txt
+
+      - name: Install Python Dependencies
+        run: pip install -r requirements.txt
+
+      - name: Restore cached raw data
+        uses: actions/cache@v4
+        with:
+          path: cbb_predictor/data/raw
+          key: cbb-raw-${{ github.run_id }}
+          restore-keys: cbb-raw-
+
+      - name: Load model memory
+        working-directory: .
+        run: |
+          if git fetch --depth=1 origin cbb-model-memory 2>/dev/null; then
+            git worktree add model-memory FETCH_HEAD
+            git -C model-memory checkout -B cbb-model-memory
+          else
+            git worktree add --detach model-memory
+            git -C model-memory checkout --orphan cbb-model-memory
+            git -C model-memory rm -rfq . || true
+          fi
+
+      - name: Sign in to Google (keyless)
+        if: vars.GCP_WORKLOAD_IDENTITY_PROVIDER != ''
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT || 'nfl-sheets-bot@nfl-predictor-515117.iam.gserviceaccount.com' }}
+
+      - name: Collect, compile, back-test
+        run: python run_all.py
+
+      - name: Log, grade, Picker, publish
+        env:
+          GOOGLE_CREDS_JSON: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER == '' && secrets.GOOGLE_CREDS_JSON || '' }}
+          GCP_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT || 'nfl-sheets-bot@nfl-predictor-515117.iam.gserviceaccount.com' }}
+        run: python live.py
+
+      - name: Save model memory
+        if: always()
+        working-directory: model-memory
+        run: |
+          git add -A
+          if git diff --cached --quiet; then echo "No memory changes"; exit 0; fi
+          git -c user.name="cbb-bot" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -qm "college basketball update ${{ github.run_id }}"
+          git push origin cbb-model-memory
