@@ -677,14 +677,28 @@
     }
   },
   "decisions": {
-    "min_edge_game": 0.03,
-    "min_edge_prop": 0.06,
+    "min_edge_game": 0.04,
+    "min_edge_prop": 0.06999999999999999,
     "kelly_fraction": 0.25,
     "max_stake": 0.02,
     "max_exposure": 0.1,
-    "pp_margin": 0.02,
-    "log": [],
-    "last_update": "2026-11-18T18:12:36.663588+00:00"
+    "pp_margin": 0.04728776978417262,
+    "log": [
+      {
+        "date": "2026-11-24",
+        "change": "min_edge_game 0.030 -> 0.040 (n=38, ROI -16.1%, CLV +0.8c)"
+      },
+      {
+        "date": "2026-11-24",
+        "change": "min_edge_prop 0.060 -> 0.070 (n=74, ROI -24.5%, CLV -0.7c)"
+      },
+      {
+        "date": "2026-11-24",
+        "change": "pp_margin 0.020 -> 0.047 (n=89 graded picks, predicted 72.8%, hit 68.5%)"
+      }
+    ],
+    "last_update": "2026-11-24T18:17:03.632551+00:00",
+    "market_weight": 0.44327354260089685
   },
   "last_retune": "2026-11-18T18:41:46.676246+00:00",
   "model_changes": [
