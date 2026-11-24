@@ -1,0 +1,287 @@
+"""NBA live bots: the learner (log pre-game prop predictions, grade them, report accuracy) and the Picker
+(PrizePicks/Underdog/Polymarket slip accounts), both built on the shared `core` package.
+
+    python live.py            # after the collector/compiler/back-test: log, grade, build/place/settle slips,
+                              # and publish to the Google Sheet (CSV/xlsx fallback when no sheet is configured)
+
+Legs come from the Lines Inbox tab (paste real PrizePicks lines) or, if it is empty, from the live Polymarket
+prop lines. Memory lives in NBA_MEMORY_DIR (the workflow keeps it on the `nba-model-memory` branch).
+"""
+import json
+from datetime import datetime, timezone
+
+import numpy as np
+import pandas as pd
+
+import props
+import publish
+from config import CURRENT_SEASON, MEMORY, OUTPUT, PROCESSED, RAW, SPREADSHEET_ID, STATS
+from core import gsheets, styling
+from core.distributions import over_prob
+from core.polymarket import norm_name
+from core.slips import (INBOX_COLS, LEDGER_COLS, PLATFORMS, account_tab, balance, build_slips, ensure_columns,
+                        load_csv, place_proposals, refresh_proposals, settle as settle_slips, slips_tab,
+                        write_picker_tabs)
+
+LOG_FILE = MEMORY / "prop_log.csv.gz"
+SLIPS_FILE = MEMORY / "picker_slips.csv.gz"
+LEDGER_FILE = MEMORY / "picker_ledger.csv.gz"
+INBOX_TAB, SLIPS_TAB, ACCOUNT_TAB, LEGS_TAB, ACCURACY_TAB = ("Lines Inbox", "Picker Slips", "Picker Account",
+                                                              "Picker Legs", "Prop Accuracy")
+LOCAL_INBOX = OUTPUT.parent / "lines_inbox.csv"
+LABEL_TO_STAT = {v: k for k, v in STATS.items()}
+ET = props.ET
+
+
+def now_utc():
+    return datetime.now(timezone.utc)
+
+
+def tipoffs() -> dict:
+    """{game_id: tip-off as a naive Eastern 'YYYY-MM-DD HH:MM' string} for the upcoming games."""
+    up = json.loads((RAW / "upcoming.json").read_text())
+    return {g["game_id"]: datetime.fromisoformat(g["start_utc"].replace("Z", "+00:00")).astimezone(ET)
+            .strftime("%Y-%m-%d %H:%M") for g in up}
+
+
+def actuals() -> pd.DataFrame:
+    """Box-score results indexed by (game_id, player_id) for every finished game."""
+    cols = ["game_id", "player_id", "played", "min", *STATS]
+    pg = pd.read_csv(PROCESSED / "player_games.csv", usecols=cols, low_memory=False)
+    pg["game_id"] = pg.game_id.astype(str)
+    pg = pg[pg.played == True].drop_duplicates(["game_id", "player_id"])  # noqa: E712
+    return pg.set_index(["game_id", "player_id"])
+
+
+def final_games() -> set:
+    pg = pd.read_csv(PROCESSED / "player_games.csv", usecols=["game_id", "played"], low_memory=False)
+    return set(pg[pg.played == True].game_id.astype(str))  # noqa: E712
+
+
+# ------------------------------------------------------------------ learner
+LOG_COLS = ["game_id", "date", "player_id", "player", "stat", "line", "p_over", "projection", "source",
+            "over_price", "under_price", "first_logged", "last_logged", "actual", "result"]
+
+
+def log_predictions(proj, dists, stamp):
+    """Record the bot's pre-game chance for every live Polymarket prop line (updated until the game is final)."""
+    log = load_csv(LOG_FILE, LOG_COLS)
+    pm, _ = props.polymarket_props()
+    if pm.empty:
+        return log
+    proj = proj.assign(key=proj.player.map(norm_name))
+    final = final_games()
+    rows = []
+    for r in pm.itertuples():
+        hit = proj[(proj.key == r.key) & (proj.date == r.date)]
+        if hit.empty or str(hit.iloc[0].game_id) in final:
+            continue
+        p = hit.iloc[0]
+        disp, use_model = dists[r.stat]
+        rows.append({"game_id": str(p.game_id), "date": r.date, "player_id": p.player_id, "player": p.player,
+                     "stat": r.stat, "line": r.line,
+                     "p_over": float(over_prob(p[f"{r.stat}_dist"], p[f"{r.stat}_center"], p[f"{r.stat}_scale"], r.line)),
+                     "projection": float(p[r.stat]), "source": "model" if use_model else "recent average",
+                     "over_price": r.over_price, "under_price": r.under_price, "last_logged": stamp})
+    new = pd.DataFrame(rows)
+    if new.empty:
+        return log
+    log["game_id"] = log.game_id.astype(str)
+    key = ["game_id", "player_id", "stat", "line"]
+    old = log.set_index(key)
+    for r in new.itertuples(index=False):
+        k = (r.game_id, r.player_id, r.stat, r.line)
+        if k in old.index and pd.isna(old.loc[k, "result"]):
+            old.loc[k, ["p_over", "projection", "source", "over_price", "under_price", "last_logged"]] = [
+                r.p_over, r.projection, r.source, r.over_price, r.under_price, r.last_logged]
+    log = old.reset_index()
+    have = set(zip(log.game_id, log.player_id, log.stat, log.line))
+    add = new[[(r.game_id, r.player_id, r.stat, r.line) not in have for r in new.itertuples()]]
+    return pd.concat([log, add.assign(first_logged=stamp)], ignore_index=True)[LOG_COLS]
+
+
+def grade(log):
+    """Fill actual and result (OVER / UNDER / VOID) for logged lines whose games are final."""
+    act = actuals()
+    for i, r in log[log.result.isna()].iterrows():
+        k = (str(r.game_id), r.player_id)
+        if k not in act.index:
+            if str(r.game_id) in final_games() and r.date < datetime.now(ET).strftime("%Y-%m-%d"):
+                log.loc[i, ["actual", "result"]] = [np.nan, "VOID"]  # did not play
+            continue
+        a = float(act.loc[k, r.stat])
+        log.loc[i, ["actual", "result"]] = [a, "VOID" if a == r.line else ("OVER" if a > r.line else "UNDER")]
+    return log
+
+
+def accuracy_tab(log) -> pd.DataFrame:
+    g = log[log.result.isin(["OVER", "UNDER"])].copy()
+    if g.empty:
+        return pd.DataFrame({"Note": ["Nothing graded yet. Every live Polymarket prop line is logged before the game and "
+                                      "graded from the box score afterwards; this tab fills in as games finish."]})
+    g["won"] = (g.result == "OVER").astype(float)
+    g["market_p"] = (g.over_price + 1 - g.under_price) / 2
+    g["lean_right"] = (np.sign(g.p_over - 0.5) == np.sign(g.won - 0.5)).astype(float)
+    g["conf"] = np.maximum(g.p_over, 1 - g.p_over)
+    rows = []
+    for stat, d in [("All stats", g)] + [(STATS[s], x) for s, x in g.groupby("stat")]:
+        c = d[d.conf >= 0.58]
+        rows.append({"Stat": stat, "Lines graded": len(d), "Lean Right %": round(100 * d.lean_right.mean(), 1),
+                     "Confident (58%+)": len(c), "Confident Right %": round(100 * c.lean_right.mean(), 1) if len(c) else np.nan,
+                     "Bot Brier": round(((d.p_over - d.won) ** 2).mean(), 4),
+                     "Polymarket Brier": round(((d.market_p - d.won) ** 2).mean(), 4)})
+    return pd.DataFrame(rows)
+
+
+# ------------------------------------------------------------------- picker
+def score_legs(proj, dists, inbox, tips, injuries) -> pd.DataFrame:
+    """Candidate legs with the model's chance for the better side, plus the matching Polymarket price."""
+    pm, _ = props.polymarket_props()
+    out_ids = set(injuries[injuries.status == "Out"].player_id) if len(injuries) else set()
+    proj = proj[~proj.player_id.isin(out_ids)].assign(key=lambda d: d.player.map(norm_name))
+    rows = []
+
+    def leg(p, stat, line, source, pm_row):
+        disp, use_model = dists[stat]
+        p_over = float(over_prob(p[f"{stat}_dist"], p[f"{stat}_center"], p[f"{stat}_scale"], line))
+        pick = "OVER" if p_over >= 0.5 else "UNDER"
+        price = np.nan
+        if pm_row is not None:
+            price = pm_row.over_price if pick == "OVER" else pm_row.under_price
+        rows.append({"game_id": str(p.game_id), "kickoff": tips.get(str(p.game_id), p.date + " 19:00"),
+                     "player_id": p.player_id, "player": p.player, "team": p.team, "opp": p.opp, "stat": stat,
+                     "line": float(line), "pick": pick, "p": max(p_over, 1 - p_over), "projection": float(p[stat]),
+                     "source": source, "pm_line": pm_row.line if pm_row is not None else np.nan, "pm_price": price,
+                     "pm_liquidity": pm_row.liquidity if pm_row is not None else np.nan,
+                     "pm_market": "", "note": ""})
+
+    def nearest(p, stat, line):
+        if pm.empty:
+            return None
+        m = pm[(pm.key == p.key) & (pm.stat == stat) & (pm.date == p.date)]
+        m = m[(m.line - line).abs() <= max(1.0, 0.15 * line)]
+        return None if m.empty else m.iloc[(m.line - line).abs().argmin()]
+
+    for x in inbox.itertuples():
+        stat = LABEL_TO_STAT.get(str(x.Stat).strip())
+        try:
+            line = float(str(x.Line).strip())
+        except ValueError:
+            continue
+        hit = proj[(proj.key == norm_name(str(x.Player)))].sort_values("date")
+        if stat and len(hit):
+            p = hit.iloc[0]
+            leg(p, stat, line, "Your board", nearest(p, stat, line))
+    if not rows and not pm.empty:  # empty inbox: the live Polymarket lines
+        for r in pm.itertuples():
+            if r.liquidity is None or r.liquidity < props.MIN_LIQUIDITY:
+                continue
+            if r.over_price + r.under_price - 1 > 0.06:
+                continue  # a wide bid/ask gap is a placeholder book, not a price
+            if not 0.35 <= (r.over_price + 1 - r.under_price) / 2 <= 0.65:
+                continue  # only the near-even rung, where a real board's line would sit
+            hit = proj[(proj.key == r.key) & (proj.date == r.date)]
+            if hit.empty:
+                continue
+            p = hit.iloc[0]
+            leg(p, r.stat, r.line, "Reference lines", r)
+        legs = pd.DataFrame(rows)
+        if len(legs):  # an edge this large against the market is more often model error than a real leg
+            legs = legs[(legs.p - legs.pm_price).fillna(0) * 100 <= props.MAX_TRUSTED_EDGE]
+        return legs
+    return pd.DataFrame(rows)
+
+
+def leg_results(legs, final, act):
+    """'HIT' / 'MISS' / 'VOID' (did not play or push) per leg, or None while any game is unfinished."""
+    out = []
+    for l in legs:
+        if str(l["game_id"]) not in final:
+            return None
+        k = (str(l["game_id"]), l["player_id"])
+        if k not in act.index:
+            out.append("VOID")
+            continue
+        a = float(np.nan_to_num(act.loc[k, l["stat"]]))
+        out.append("VOID" if a == l["line"] else ("HIT" if (a > l["line"]) == (l["pick"] == "OVER") else "MISS"))
+    return out
+
+
+def legs_tab(legs) -> pd.DataFrame:
+    if legs is None or legs.empty:
+        return pd.DataFrame({"Note": ["No legs scored yet"]})
+    l = legs.sort_values("p", ascending=False)
+    return pd.DataFrame({
+        "Player": l.player, "Team": l.team, "Opp": l.opp, "Stat": l.stat.map(STATS), "Line": l.line, "Pick": l.pick,
+        "Chance %": (100 * l.p).round(1), "Projection": l.projection.round(1), "Line Source": l.source,
+        "Polymarket Line": l.pm_line, "Polymarket Price ¢": (100 * l.pm_price).round(1),
+        "Tip-off (ET)": l.kickoff.astype(str).str[:16]})
+
+
+def run_picker(proj, dists, injuries, inbox, stamp):
+    slips = ensure_columns(load_csv(SLIPS_FILE))
+    ledger = load_csv(LEDGER_FILE, LEDGER_COLS)
+    final, act = final_games(), actuals()
+    slips, ledger = settle_slips(slips, ledger, stamp, lambda legs: leg_results(legs, final, act))
+    tips = tipoffs()
+    now_et = datetime.now(ET).replace(tzinfo=None)
+    legs = score_legs(proj, dists, inbox, tips, injuries)
+    if len(legs):
+        legs = legs[pd.to_datetime(legs.kickoff) > now_et]
+    slips = refresh_proposals(slips, build_slips(legs), stamp, CURRENT_SEASON, 0)
+    slips, ledger = place_proposals(slips, ledger, now_et, stamp)
+    slips.to_csv(SLIPS_FILE, index=False, compression="gzip")
+    ledger.to_csv(LEDGER_FILE, index=False, compression="gzip")
+    print(f"Picker: {len(legs)} legs, {int((slips.status == 'proposed').sum())} proposed, "
+          f"{int((slips.status == 'placed').sum())} placed, {int((slips.status == 'settled').sum())} settled; "
+          + ", ".join(f"{p} ${balance(ledger, p):.2f}" for p in PLATFORMS))
+    return slips, ledger, legs
+
+
+# ------------------------------------------------------------------ sheets
+styling.configure(
+    tab_colors={**{t: styling.rgb(0.16, 0.45, 0.82) for t in ("Props vs Polymarket", "Picker Slips")},
+                **{t: styling.rgb(0.93, 0.55, 0.13) for t in ("Player Projections", "Games")},
+                **{t: styling.rgb(0.45, 0.47, 0.52) for t in ("Overview", "Backtest", "Prop Accuracy")}},
+    frozen_cols={"Player Projections": 1, "Props vs Polymarket": 1, "Picker Slips": 2, "Picker Account": 2,
+                 "Picker Legs": 1})
+
+
+def publish_sheet(analysis, picker_tabs):
+    """Write every tab to the Google Sheet (Lines Inbox values are never touched)."""
+    sh = gsheets.open_sheet(SPREADSHEET_ID)
+    tabs = {**analysis, **picker_tabs}
+    write_picker_tabs(sh, tabs, INBOX_TAB, INBOX_COLS, SLIPS_TAB, list(STATS.values()))
+    order = ["Overview", "Props vs Polymarket", "Player Projections", "Games", SLIPS_TAB, ACCOUNT_TAB, LEGS_TAB,
+             ACCURACY_TAB, "Backtest", INBOX_TAB]
+    ids = {ws.title: ws.id for ws in sh.worksheets()}
+    sh.batch_update({"requests": [{"updateSheetProperties": {"properties": {"sheetId": ids[n], "index": i},
+                                                             "fields": "index"}} for i, n in enumerate(order) if n in ids]})
+    print("Sheets: updated", ", ".join(tabs))
+
+
+def main():
+    stamp = now_utc().strftime("%Y-%m-%d %H:%M")
+    analysis, proj, dists, injuries = publish.build_tabs()
+    log = grade(log_predictions(proj, dists, stamp))
+    log.to_csv(LOG_FILE, index=False, compression="gzip")
+    configured = gsheets.sheets_configured(SPREADSHEET_ID)
+    if configured:
+        sh = gsheets.open_sheet(SPREADSHEET_ID)
+        inbox = gsheets.read_tab(sh, INBOX_TAB)
+        inbox = inbox if len(inbox) else pd.DataFrame(columns=INBOX_COLS)
+    else:
+        inbox = load_csv(LOCAL_INBOX, INBOX_COLS)
+    slips, ledger, legs = run_picker(proj, dists, injuries, inbox, stamp)
+    picker = {SLIPS_TAB: slips_tab(slips), ACCOUNT_TAB: account_tab(slips, ledger), LEGS_TAB: legs_tab(legs),
+              ACCURACY_TAB: accuracy_tab(log)}
+    for name, df in {**analysis, **picker}.items():
+        df.to_csv(OUTPUT / f"{name.lower().replace(' ', '_')}.csv", index=False)
+    if configured:
+        publish_sheet(analysis, picker)
+    else:
+        print("Sheets: not configured (set NBA_SPREADSHEET_ID and credentials); wrote CSVs to data/output")
+
+
+if __name__ == "__main__":
+    main()

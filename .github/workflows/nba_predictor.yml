@@ -1,0 +1,85 @@
+name: NBA Predictor
+
+# Collects NBA box scores, injuries and Polymarket prop prices, back-tests and projects, logs and grades the
+# bot's prop predictions, runs the Picker (simulated slip accounts) and updates the NBA Google Sheet.
+on:
+  schedule:
+    - cron: '17 12 * * *'        # morning: grade last night, refresh projections
+    - cron: '47 20,23 * * *'     # afternoon / evening: fresh lines before tip-off
+  workflow_dispatch:
+
+concurrency:
+  group: nba-predictor
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      NBA_MEMORY_DIR: ${{ github.workspace }}/model-memory
+      NBA_SPREADSHEET_ID: ${{ vars.NBA_SPREADSHEET_ID || '1kOyZuFEC84Ed3kIoeutvJZknbcl0TuANyQS0ZUj3sB4' }}
+      PICKER_BANKROLL: ${{ vars.PICKER_BANKROLL || '100' }}
+    defaults:
+      run:
+        working-directory: nba_predictor
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: nba_predictor/requirements.txt
+
+      - name: Install Python Dependencies
+        run: pip install -r requirements.txt
+
+      - name: Restore cached raw data
+        uses: actions/cache@v4
+        with:
+          path: nba_predictor/data/raw
+          key: nba-raw-${{ github.run_id }}
+          restore-keys: nba-raw-
+
+      - name: Load model memory
+        working-directory: .
+        run: |
+          if git fetch --depth=1 origin nba-model-memory 2>/dev/null; then
+            git worktree add model-memory FETCH_HEAD
+            git -C model-memory checkout -B nba-model-memory
+          else
+            git worktree add --detach model-memory
+            git -C model-memory checkout --orphan nba-model-memory
+            git -C model-memory rm -rfq . || true
+          fi
+
+      - name: Sign in to Google (keyless)
+        if: vars.GCP_WORKLOAD_IDENTITY_PROVIDER != ''
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT || 'nfl-sheets-bot@nfl-predictor-515117.iam.gserviceaccount.com' }}
+
+      - name: Collect, compile, back-test
+        run: python run_all.py
+
+      - name: Log, grade, Picker, publish
+        env:
+          GOOGLE_CREDS_JSON: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER == '' && secrets.GOOGLE_CREDS_JSON || '' }}
+          GCP_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT || 'nfl-sheets-bot@nfl-predictor-515117.iam.gserviceaccount.com' }}
+        run: python live.py
+
+      - name: Save model memory
+        if: always()
+        working-directory: model-memory
+        run: |
+          git add -A
+          if git diff --cached --quiet; then echo "No memory changes"; exit 0; fi
+          git -c user.name="nba-bot" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -qm "NBA update ${{ github.run_id }}"
+          git push origin nba-model-memory

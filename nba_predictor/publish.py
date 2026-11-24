@@ -81,9 +81,12 @@ def overview_tab(bt):
         ["Games", "Upcoming games with the DraftKings line. (No team-level model yet.)"],
         ["Backtest", "Accuracy by stat on games the model never saw, the model vs a recent average, what rest and teammate absences add, and calibration."],
         ["", ""],
-        ["Not built yet", "A team model for spreads and totals, PrizePicks lines (no "
-                          "public feed: type them into a Lines Inbox like the NFL sheet), the learner that grades and adapts live, "
-                          "and the slip-building Picker."],
+        ["Picker", "Builds PrizePicks-style slips (2-6 legs, Power and Flex) from your Lines Inbox, or from the live Polymarket lines if "
+                   "it is empty, grades their risk (Green/Yellow/Red) and plays them in simulated PrizePicks, Underdog and Polymarket "
+                   "accounts. See Picker Slips, Picker Account and Picker Legs."],
+        ["Prop Accuracy", "The learner: every live Polymarket line is logged with the bot's chance before the game and graded from the "
+                          "box score afterwards. Starts empty and fills in as games finish."],
+        ["Not built yet", "A team model for spreads and totals, and live adaptation of edge thresholds from the graded log."],
         ["Important", "Back-test hit rates use proxy lines built from player averages; real lines are sharper, so expect lower. "
                       "Check injuries and lineups before staking anything, and only bet what you can afford to lose."],
     ]
@@ -123,7 +126,8 @@ def style(ws, df, widths=None, wrap=()):
     ws.auto_filter.ref = ws.dimensions
 
 
-def main():
+def build_tabs():
+    """The five analysis tabs as DataFrames, plus the projections and per-stat distributions behind them."""
     p = model.load()
     bt = pd.read_csv(PROCESSED / "backtest.csv")
     dists = pickle.load(open(PROCESSED / "dists.pkl", "rb"))
@@ -134,6 +138,11 @@ def main():
             "Player Projections": projections_tab(proj, injuries), "Games": games_tab(), "Backtest": backtest_tab(bt)}
     if tabs["Props vs Polymarket"].empty:
         tabs["Props vs Polymarket"] = pd.DataFrame({"Note": ["No live Polymarket prop prices matched an upcoming game right now."]})
+    return tabs, proj, dists, injuries
+
+
+def main():
+    tabs = build_tabs()[0]
     path = OUTPUT / "NBA_Prototype.xlsx"
     with pd.ExcelWriter(path, engine="openpyxl") as xw:
         for name, df in tabs.items():

@@ -43,3 +43,5 @@ adds almost nothing in the NBA.
 | NHL | `api-web.nhle.com` (schedule, box scores with shots/hits/TOI, game logs) | series `10346`; **team markets only, no player props** |
 | MLB | `statsapi.mlb.com` (schedule, game logs) | series `3` (offseason, not checked) |
 | WNBA | ESPN, same API pattern as the NBA (`basketball/wnba`) | series `10105` (not checked) |
+
+# live bots (learner + Picker) write to a Google Sheet when NBA_SPREADSHEET_ID is set

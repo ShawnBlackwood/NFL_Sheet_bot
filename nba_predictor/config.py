@@ -25,3 +25,8 @@ POLYMARKET_PROPS = {"points": "pts", "rebounds": "reb", "assists": "ast", "three
                     "blocks": "blk"}
 COUNT_STATS = {"tpm", "stl", "blk", "tov", "stocks"}
 MIN_ROTATION_MINUTES = 12  # only project players averaging at least this many minutes
+
+# Live learner / Picker memory (committed to the `nba-model-memory` branch by the workflow).
+MEMORY = Path(os.environ.get("NBA_MEMORY_DIR", DATA / "memory"))
+MEMORY.mkdir(parents=True, exist_ok=True)
+SPREADSHEET_ID = os.environ.get("NBA_SPREADSHEET_ID", "")
