@@ -17,6 +17,7 @@ import props
 import publish
 from config import CURRENT_SEASON, MEMORY, OUTPUT, PROCESSED, RAW, SPREADSHEET_ID, STATS
 from core import gsheets, styling
+from core.market import clv_table, weight
 from sim import Chances
 from core.polymarket import norm_name
 from core.slips import (INBOX_COLS, LEDGER_COLS, PLATFORMS, account_tab, balance, build_slips, ensure_columns,
@@ -60,12 +61,19 @@ def final_games() -> set:
 
 # ------------------------------------------------------------------ learner
 LOG_COLS = ["game_id", "date", "player_id", "player", "stat", "line", "p_over", "projection", "source",
-            "over_price", "under_price", "first_logged", "last_logged", "actual", "result"]
+            "over_price", "under_price", "first_logged", "last_logged", "actual", "result",
+            "tip_utc", "p_over0", "over_price0", "under_price0"]  # *0 = what the bot and the market said when first logged
 
 
 def log_predictions(proj, dists, stamp):
     """Record the bot's pre-game chance for every live Polymarket prop line (updated until the game is final)."""
     log = load_csv(LOG_FILE, LOG_COLS)
+    for c in LOG_COLS:  # older logs predate the entry / tip columns: their last prices stand in for the entry
+        if c not in log:
+            log[c] = np.nan
+    log["tip_utc"], log["source"] = log.tip_utc.astype(object), log.source.astype(object)  # text columns reload as numbers when empty
+    log["p_over0"] = log.p_over0.fillna(log.p_over)
+    log["over_price0"], log["under_price0"] = log.over_price0.fillna(log.over_price), log.under_price0.fillna(log.under_price)
     pm, _ = props.polymarket_props()
     if pm.empty:
         return log
@@ -83,22 +91,25 @@ def log_predictions(proj, dists, stamp):
                      "stat": r.stat, "line": r.line,
                      "p_over": chances.over(hit.index[0], r.stat, r.line),
                      "projection": float(p[r.stat]), "source": dists["_methods"][r.stat] if use_model else "recent average",
-                     "over_price": r.over_price, "under_price": r.under_price, "last_logged": stamp})
+                     "over_price": r.over_price, "under_price": r.under_price, "last_logged": stamp,
+                     "tip_utc": r.start_utc})
     new = pd.DataFrame(rows)
     if new.empty:
         return log
     log["game_id"] = log.game_id.astype(str)
     key = ["game_id", "player_id", "stat", "line"]
     old = log.set_index(key)
-    for r in new.itertuples(index=False):
+    for r in new.itertuples(index=False):  # pre-game only: the closing price is the last one seen before the tip
         k = (r.game_id, r.player_id, r.stat, r.line)
         if k in old.index and pd.isna(old.loc[k, "result"]):
-            old.loc[k, ["p_over", "projection", "source", "over_price", "under_price", "last_logged"]] = [
-                r.p_over, r.projection, r.source, r.over_price, r.under_price, r.last_logged]
+            old.loc[k, ["p_over", "projection", "source", "over_price", "under_price", "last_logged", "tip_utc"]] = [
+                r.p_over, r.projection, r.source, r.over_price, r.under_price, r.last_logged, r.tip_utc]
     log = old.reset_index()
     have = set(zip(log.game_id, log.player_id, log.stat, log.line))
     add = new[[(r.game_id, r.player_id, r.stat, r.line) not in have for r in new.itertuples()]]
-    return pd.concat([log, add.assign(first_logged=stamp)], ignore_index=True)[LOG_COLS]
+    add = add.assign(first_logged=stamp, p_over0=add.p_over, over_price0=add.over_price, under_price0=add.under_price)
+    log = pd.concat([log, add], ignore_index=True)[LOG_COLS]
+    return log
 
 
 def grade(log):
@@ -133,6 +144,33 @@ def accuracy_tab(log) -> pd.DataFrame:
                      "Bot Brier": round(((d.p_over - d.won) ** 2).mean(), 4),
                      "Polymarket Brier": round(((d.market_p - d.won) ** 2).mean(), 4)})
     return pd.DataFrame(rows)
+
+
+def market_inputs(log):
+    """Graded lines with the bot's first chance and the market's no-vig chance of Over when it was first logged."""
+    d = log[log.result.isin(["OVER", "UNDER"]) & log.p_over0.notna() & log.over_price0.notna() & log.under_price0.notna()]
+    return d.p_over0.astype(float), ((d.over_price0 + 1 - d.under_price0) / 2).astype(float), (d.result == "OVER").astype(float)
+
+
+def clv_tab(log) -> pd.DataFrame:
+    """Closing line value of the side the bot favoured when it first priced each line (pre-game prices only)."""
+    d = log[log.p_over0.notna() & log.over_price0.notna() & log.under_price0.notna() & log.over_price.notna()].copy()
+    # Real two-sided books only: a tight spread and a price between 5 and 95 cents (no placeholder quotes).
+    spread0 = d.over_price0.astype(float) + d.under_price0.astype(float) - 1
+    spread1 = d.over_price.astype(float) + d.under_price.astype(float) - 1
+    d = d[(spread0 <= 0.06) & (spread1 <= 0.06) & d.over_price0.astype(float).between(0.05, 0.95)]
+    if d.empty:
+        return pd.DataFrame({"Note": ["No lines logged with both an entry and a closing price yet."]})
+    over0, under0 = d.over_price0.astype(float), d.under_price0.astype(float)
+    take_over = (d.p_over0 - over0) >= ((1 - d.p_over0) - under0)
+    p0 = np.where(take_over, d.p_over0, 1 - d.p_over0)
+    price0 = np.where(take_over, over0, under0)
+    mid0 = ((over0 + 1 - under0) / 2).values
+    close_mid = ((d.over_price.astype(float) + 1 - d.under_price.astype(float)) / 2).values
+    entry_fair, close = np.where(take_over, mid0, 1 - mid0), np.where(take_over, close_mid, 1 - close_mid)
+    won = np.where(d.result.isin(["OVER", "UNDER"]), np.where(take_over, d.result == "OVER", d.result == "UNDER"), np.nan)
+    t = clv_table(p0, price0, close, won, entry_fair)
+    return t if len(t) else pd.DataFrame({"Note": ["Not enough priced lines yet."]})
 
 
 # ------------------------------------------------------------------- picker
@@ -244,7 +282,7 @@ def run_picker(proj, dists, injuries, inbox, stamp):
 styling.configure(
     tab_colors={**{t: styling.rgb(0.16, 0.45, 0.82) for t in ("Props vs Polymarket", "Picker Slips")},
                 **{t: styling.rgb(0.93, 0.55, 0.13) for t in ("Player Projections", "Games")},
-                **{t: styling.rgb(0.45, 0.47, 0.52) for t in ("Overview", "Backtest", "Prop Accuracy", "Model Comparison")}},
+                **{t: styling.rgb(0.45, 0.47, 0.52) for t in ("Overview", "Backtest", "Prop Accuracy", "Model Comparison", "CLV Report")}},
     frozen_cols={"Player Projections": 1, "Props vs Polymarket": 1, "Picker Slips": 2, "Picker Account": 2,
                  "Picker Legs": 1})
 
@@ -255,7 +293,7 @@ def publish_sheet(analysis, picker_tabs):
     tabs = {**analysis, **picker_tabs}
     write_picker_tabs(sh, tabs, INBOX_TAB, INBOX_COLS, SLIPS_TAB, list(STATS.values()))
     order = ["Overview", "Props vs Polymarket", "Player Projections", "Games", SLIPS_TAB, ACCOUNT_TAB, LEGS_TAB,
-             ACCURACY_TAB, "Backtest", "Model Comparison", INBOX_TAB]
+             ACCURACY_TAB, "CLV Report", "Backtest", "Model Comparison", INBOX_TAB]
     ids = {ws.title: ws.id for ws in sh.worksheets()}
     sh.batch_update({"requests": [{"updateSheetProperties": {"properties": {"sheetId": ids[n], "index": i},
                                                              "fields": "index"}} for i, n in enumerate(order) if n in ids]})
@@ -267,6 +305,9 @@ def main():
     analysis, proj, dists, injuries = publish.build_tabs()
     log = grade(log_predictions(proj, dists, stamp))
     log.to_csv(LOG_FILE, index=False, compression="gzip")
+    pm, pk, y = market_inputs(log)
+    w = weight(MEMORY / "market_weight.json", pm, pk, y)  # how far to trust the bot against the market (fitted, cautious)
+    print(f"Learner: market weight {w:.2f} (graded lines: {len(y)})")
     configured = gsheets.sheets_configured(SPREADSHEET_ID)
     if configured:
         sh = gsheets.open_sheet(SPREADSHEET_ID)
@@ -276,7 +317,7 @@ def main():
         inbox = load_csv(LOCAL_INBOX, INBOX_COLS)
     slips, ledger, legs = run_picker(proj, dists, injuries, inbox, stamp)
     picker = {SLIPS_TAB: slips_tab(slips), ACCOUNT_TAB: account_tab(slips, ledger), LEGS_TAB: legs_tab(legs),
-              ACCURACY_TAB: accuracy_tab(log)}
+              ACCURACY_TAB: accuracy_tab(log), "CLV Report": clv_tab(log)}
     for name, df in {**analysis, **picker}.items():
         df.to_csv(OUTPUT / f"{name.lower().replace(' ', '_')}.csv", index=False)
     if configured:

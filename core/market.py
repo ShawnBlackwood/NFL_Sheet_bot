@@ -72,21 +72,23 @@ EDGE_BINS = [(-1.0, 0.0, "Bot disagreed the other way"), (0.0, 0.03, "0-3 pts"),
              (0.06, 0.10, "6-10 pts"), (0.10, 1.0, "10+ pts")]
 
 
-def clv_table(p0, price0, close_fair, result=None) -> pd.DataFrame:
+def clv_table(p0, price0, close_fair, result=None, entry_fair=None) -> pd.DataFrame:
     """Closing line value by the size of the bot's edge when it first priced the side.
 
     p0          the bot's chance for the side it would take, when first logged
     price0      the price to buy that side then (0-1)
     close_fair  the market's no-vig chance for that side at the last price before the game
     result      1 / 0 for a graded win / loss (optional)
+    entry_fair  the no-vig chance at entry, when the closing figure is one too (default: price0). Compare like with like:
+                a buy price at entry against a midpoint at close would show the bid/ask spread as a fake loss.
 
     CLV is close_fair - price0 in probability points: positive means the market later agreed with the bot."""
-    d = pd.DataFrame({"p0": p0, "price0": price0, "close": close_fair, "y": result if result is not None else np.nan}).dropna(
-        subset=["p0", "price0", "close"])
+    d = pd.DataFrame({"p0": p0, "price0": price0, "close": close_fair, "y": result if result is not None else np.nan,
+                      "entry": entry_fair if entry_fair is not None else price0}).dropna(subset=["p0", "price0", "close", "entry"])
     if d.empty:
         return pd.DataFrame()
     d["edge0"] = d.p0 - d.price0
-    d["clv"] = d.close - d.price0
+    d["clv"] = d.close - d.entry
     rows = []
     for lo, hi, label in [(-1.0, 1.0, "All")] + EDGE_BINS:
         s = d[(d.edge0 >= lo) & (d.edge0 < hi)] if label != "All" else d
