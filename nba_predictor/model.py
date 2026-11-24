@@ -18,8 +18,11 @@ FORM_STATS = ["min", "pts", "reb", "ast", "tpm", "stl", "blk", "tov", "fga", "ft
 X = (["form_" + c for c in FORM_STATS] + ["last5_min", "last5_pts", "last5_reb", "last5_ast", "home", "starter_last",
      "player_rest_days", "games_missed", "rest_days", "b2b", "opp_rest_days", "opp_b2b", "exp_margin", "total_line",
      "implied_pts", "team_form_pts", "team_form_allowed", "team_form_total", "opp_form_allowed", "opp_form_scored",
-     "opp_form_total", "season_games", "career_games"])
+     "opp_form_total", "season_games", "career_games",
+     # Teammates missing from the game: recent production of absent regulars (usage that moves to others)
+     "abs_pts", "abs_ast", "abs_reb", "abs_min", "abs_fga", "abs_n", "abs_top_pts"])
 NO_REST = [c for c in X if c not in ("player_rest_days", "games_missed", "rest_days", "b2b", "opp_rest_days", "opp_b2b")]
+NO_ABS = [c for c in X if not c.startswith("abs_")]
 
 
 def load():
@@ -85,6 +88,9 @@ def backtest(p):
             cal_mu = baseline(cal_te, stat).fillna(cal_te[stat].mean()).values
             ev_mu = baseline(ev, stat).fillna(ev[stat].mean()).values
         ev_nr = fit(rows[rows.season < CURRENT_SEASON], stat, NO_REST).predict(ev).clip(0)
+        ev_na = fit(rows[rows.season < CURRENT_SEASON], stat, NO_ABS).predict(ev).clip(0)
+        err_a, err_m = np.abs(ev_na - ev[stat].values), np.abs(ev_mu_model - ev[stat].values)
+        d_a = err_a - err_m
         disp, probs = choose_dispersion(stat in COUNT_STATS, cal_mu, cal_te[stat].values, ev_mu, ev[stat].values,
                                         baseline(ev, stat))
         center, scale = disp.params(ev_mu)
@@ -98,6 +104,8 @@ def backtest(p):
                        "gain_pct": float(100 * (np.mean(absb) - np.mean(np.abs(ev_mu - y))) / np.mean(absb)),
                        "t_vs_average": float(diff.mean() / (diff.std(ddof=1) / np.sqrt(len(diff)))),
                        "rest_gain_pct": float(100 * (np.mean(np.abs(ev_nr - y)) - np.mean(np.abs(ev_mu_model - y))) / np.mean(np.abs(ev_nr - y))),
+                       "teammate_gain_pct": float(100 * (err_a.mean() - err_m.mean()) / err_a.mean()),
+                       "teammate_t": float(d_a.mean() / (d_a.std(ddof=1) / np.sqrt(len(d_a)))),
                        "inside_80pct_range": float(np.mean((y >= lo) & (y <= hi))), "dist": disp.dist,
                        "confident_picks": probs["confident_picks"], "confident_hit_rate": probs["confident_hit_rate"]})
         dists[stat] = (disp, use_model)

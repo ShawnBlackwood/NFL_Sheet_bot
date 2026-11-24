@@ -40,6 +40,50 @@ def margin_for(team_abbr, details, spread_home=None):
     return line if fav == team_abbr else -line
 
 
+ABS_COLS = ["abs_pts", "abs_ast", "abs_reb", "abs_min", "abs_fga", "abs_n", "abs_top_pts"]
+REGULAR_MINUTES = 20   # a "regular" averages at least this many minutes
+RECENCY_GAMES = 12     # ... and played for the team within its last 12 games
+
+
+def teammate_absence(pg, tg, out_ids):
+    """What each team is missing in each game: the recent per-game production of its regulars who are absent.
+
+    Finished games: a regular is absent if he has no played row in that game. Upcoming games: absent if the
+    injury report lists him Out. A player who later appears for another team is dropped from the old team's
+    regulars (traded). The production used is each player's exponentially weighted average including his
+    last game, so nothing from the game itself or later leaks in."""
+    hist = pg[pg.played == True].copy()  # noqa: E712
+    hist = hist.sort_values(["player_id", "date", "game_id"])
+    for c in ("min", "pts", "ast", "reb", "fga"):
+        hist[f"post_{c}"] = hist.groupby("player_id")[c].transform(lambda s: s.ewm(halflife=HALFLIFE_PLAYER).mean())
+    hist["next_team"] = hist.groupby("player_id").team.shift(-1)
+    hist["traded"] = hist.next_team.notna() & (hist.next_team != hist.team)
+    rows = []
+    for (team, season), games in tg.groupby(["team", "season"]):
+        games = games.sort_values("team_game_no")
+        h = hist[(hist.team == team) & (hist.season == season)]
+        by_game = {n: g for n, g in h.groupby("team_game_no")}
+        state = {}  # player_id -> (last_n, post_min, post_pts, post_ast, post_reb, post_fga, traded)
+        for g in games.itertuples():
+            n = g.team_game_no
+            present = set(by_game[n].player_id) if n in by_game else set()
+            if g.played:
+                absent = [v for pid, v in state.items() if pid not in present and not v[6] and v[1] >= REGULAR_MINUTES
+                          and n - v[0] <= RECENCY_GAMES]
+            else:
+                absent = [v for pid, v in state.items() if pid in out_ids and not v[6] and v[1] >= REGULAR_MINUTES
+                          and n - v[0] <= RECENCY_GAMES]
+            rows.append({"game_id": g.game_id, "team": team,
+                         "abs_pts": sum(v[2] for v in absent), "abs_ast": sum(v[3] for v in absent),
+                         "abs_reb": sum(v[4] for v in absent), "abs_min": sum(v[1] for v in absent),
+                         "abs_fga": sum(v[5] for v in absent), "abs_n": len(absent),
+                         "abs_top_pts": max((v[2] for v in absent), default=0.0)})
+            if n in by_game:
+                for r in by_game[n].itertuples():
+                    state[r.player_id] = (n, r.post_min, r.post_pts, r.post_ast, r.post_reb, r.post_fga, bool(r.traded))
+    return pd.DataFrame(rows)
+
+
 def load():
     games = json.load(gzip.open(RAW / "games.json.gz", "rt"))
     upcoming = json.loads((RAW / "upcoming.json").read_text()) if (RAW / "upcoming.json").exists() else []
@@ -126,6 +170,10 @@ def build():
     pg["games_missed"] = np.where(same, (pg.team_game_no - pg.groupby("player_id").team_game_no.shift(1) - 1).clip(lower=0), np.nan)
     pg["starter_last"] = pg.groupby("player_id").starter.shift(1)
     del prev_date
+    inj_path = RAW / "injuries.json"
+    out_ids = {r["player_id"] for r in json.loads(inj_path.read_text()) if str(r.get("status", "")).startswith("Out")} \
+        if inj_path.exists() else set()
+    pg = pg.merge(teammate_absence(pg, tg, out_ids), on=["game_id", "team"], how="left")
     tg.drop(columns="date_dt").to_csv(PROCESSED / "team_games.csv", index=False)
     pg.drop(columns="date_dt").to_csv(PROCESSED / "player_games.csv", index=False)
     print(f"Compiler: {int(tg.played.sum() / 2)} games, {int((pg.played == True).sum())} player-games, "  # noqa: E712

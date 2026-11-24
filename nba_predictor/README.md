@@ -27,13 +27,14 @@ from this environment (403 / no connection), so they are not used. Polymarket NB
 Model vs a recent (exponentially weighted) average: **Pts+Rebs+Asts 4.2% lower average error**, Pts+Rebs 3.9%,
 Pts+Asts 3.7%, Rebs+Asts 3.5%, Points 3.0%, Rebounds 2.7%, Turnovers 1.6%. Assists, threes, steals, blocks and
 Blks+Stls fall back to the recent average (the model did not clearly beat it on the earlier season).
-**Rest** (rest days, back-to-backs, games missed) added only 0.15% on average: once recent minutes are known, rest
+**Teammate absences** (recent production of a team's missing regulars) then lifted it to a **3.2% average gain**
+(Pts+Rebs+Asts 6.5%, Points 5.4%, Assists 3.2%; significant on 11 of 12 stats), so the model now beats the recent
+average on 9 of 12 stats. **Rest** (rest days, back-to-backs, games missed) added only 0.15% on average: once recent minutes are known, rest
 adds almost nothing in the NBA.
 
 ## Next
-1. Teammate-absence effects (usage when a star sits), the biggest known gap for NBA props.
-2. Team model for spreads and totals; PrizePicks lines through a Lines Inbox tab.
-3. Extract the shared core (learner, Picker, markets, publisher, styling) from `nfl_predictor/` so each sport is a
+1. Team model for spreads and totals; PrizePicks lines through a Lines Inbox tab.
+2. Extract the shared core (learner, Picker, markets, publisher, styling) from `nfl_predictor/` so each sport is a
    small adapter, then add the learner, the Picker, a workflow and the Google Sheet publish.
 
 ## Other sports (data checks)

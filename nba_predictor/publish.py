@@ -66,6 +66,10 @@ def overview_tab(bt):
         ["Back-test (held-out 2026-27 games)", f"The model is used for {len(model_stats)} of {len(bt)} stats and cuts average error by "
                                                f"{model_stats.gain_pct.min():.1f}-{model_stats.gain_pct.max():.1f}% vs a recent average "
                                                "(best: Pts+Rebs+Asts). For the rest the recent average is already as good. See Backtest."],
+        ["Teammates out", f"The recent production of a team's absent regulars (points, assists, rebounds, minutes, shots) is a model input, "
+                          f"because their usage moves to the players who stay. It improved projections by {bt.teammate_gain_pct.mean():.1f}% on average "
+                          f"(Points {bt[bt.stat == 'Points'].teammate_gain_pct.iloc[0]:.1f}%, Assists {bt[bt.stat == 'Assists'].teammate_gain_pct.iloc[0]:.1f}%) and is the "
+                          "biggest single gain after recent form. Past games use who actually played; upcoming games use the injury report (Out)."],
         ["Rest as a factor", f"Adding rest days, back-to-backs and games missed improved projections by only {bt.rest_gain_pct.mean():.2f}% on average: "
                              "once recent minutes are known, rest adds almost nothing in the NBA. It stays in as context, and the "
                              "Player Projections tab shows each player's rest."],
@@ -75,9 +79,9 @@ def overview_tab(bt):
         ["Props vs Polymarket", "Each live Polymarket prop (points, rebounds, assists, threes, steals, blocks) with the bot's chance, the price and "
                                 "the edge (before fees), best first. Edges over 8 points are flagged: they are usually model error."],
         ["Games", "Upcoming games with the DraftKings line. (No team-level model yet.)"],
-        ["Backtest", "Accuracy by stat on games the model never saw, the model vs a recent average, and calibration."],
+        ["Backtest", "Accuracy by stat on games the model never saw, the model vs a recent average, what rest and teammate absences add, and calibration."],
         ["", ""],
-        ["Not built yet", "A team model for spreads and totals, teammate-absence effects (usage when a star sits), PrizePicks lines (no "
+        ["Not built yet", "A team model for spreads and totals, PrizePicks lines (no "
                           "public feed: type them into a Lines Inbox like the NFL sheet), the learner that grades and adapts live, "
                           "and the slip-building Picker."],
         ["Important", "Back-test hit rates use proxy lines built from player averages; real lines are sharper, so expect lower. "
@@ -90,7 +94,7 @@ def backtest_tab(bt):
     return pd.DataFrame({
         "Stat": bt.stat, "Used": bt.source, "Games": bt.games, "Avg Miss (model)": bt.mae_model.round(2),
         "Avg Miss (recent avg)": bt.mae_recent_average.round(2), "Better by %": bt.gain_pct.round(1),
-        "Inside 80% Range": (100 * bt.inside_80pct_range).round(0), "Rest Features Added %": bt.rest_gain_pct.round(2),
+        "Inside 80% Range": (100 * bt.inside_80pct_range).round(0), "Rest Features Added %": bt.rest_gain_pct.round(2), "Teammates-Out Added %": bt.teammate_gain_pct.round(2),
         "Confident Picks (58%+)": bt.confident_picks, "Confident Hit Rate %": (100 * bt.confident_hit_rate).round(1),
     })
 
