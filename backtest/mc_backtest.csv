@@ -1,6 +1,6 @@
 Stat,Direct Brier,Simulation Brier,Average Brier,Coin-flip Brier,Used
-Pts+Rebs+Asts,0.2267,0.2282,0.2268,0.25,direct
-Pts+Rebs,0.2274,0.2273,0.2264,0.25,average of both
-Pts+Asts,0.2284,0.2286,0.2276,0.25,average of both
-Rebs+Asts,0.2323,0.2312,0.2312,0.25,average of both
-Blks+Stls,0.2308,0.2344,0.231,0.25,direct
+Pts+Rebs+Asts,0.227,0.2277,0.2267,0.25,average of both
+Pts+Rebs,0.2273,0.2266,0.2261,0.25,average of both
+Pts+Asts,0.2272,0.228,0.2269,0.25,average of both
+Rebs+Asts,0.2316,0.2313,0.2309,0.25,average of both
+Blks+Stls,0.2305,0.236,0.2312,0.25,direct
