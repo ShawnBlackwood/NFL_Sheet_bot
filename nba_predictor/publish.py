@@ -60,7 +60,7 @@ def overview_tab(bt):
                        "each player's point-in-time form, rest and game context, projects the next few days of games, and "
                        "compares the projections with live Polymarket player-prop prices."],
         ["", ""],
-        ["Projection method", "Per stat, a gradient-boosted model on recent form (minutes, points, rebounds, assists, threes...), "
+        ["Projection method", "Per stat, the best of four learners (XGBoost, random forest, gradient boosting, or all three averaged, chosen on the earlier season) on recent form (minutes, points, rebounds, assists, threes...), "
                               "rest days, back-to-backs, games missed, DraftKings spread and total, team and opponent scoring form. "
                               "A stat uses the model only if it clearly beat a plain recent average on the earlier season."],
         ["Back-test (held-out 2026-27 games)", f"The model is used for {len(model_stats)} of {len(bt)} stats and cuts average error by "
@@ -84,6 +84,9 @@ def overview_tab(bt):
         ["Picker", "Builds PrizePicks-style slips (2-6 legs, Power and Flex) from your Lines Inbox, or from the live Polymarket lines if "
                    "it is empty, grades their risk (Green/Yellow/Red) and plays them in simulated PrizePicks, Underdog and Polymarket "
                    "accounts. See Picker Slips, Picker Account and Picker Legs."],
+        ["Model Comparison", "Held-out error of each learner per stat, plus the Monte Carlo test: each player-game is simulated 2,000+ times with "
+                             "stats tied together by their real correlation, and combos (Pts+Rebs+Asts etc.) use the simulated sum, the direct "
+                             "distribution, or their average, whichever scored best (Brier, lower is better)."],
         ["Prop Accuracy", "The learner: every live Polymarket line is logged with the bot's chance before the game and graded from the "
                           "box score afterwards. Starts empty and fills in as games finish."],
         ["Not built yet", "A team model for spreads and totals, and live adaptation of edge thresholds from the graded log."],
@@ -95,11 +98,21 @@ def overview_tab(bt):
 
 def backtest_tab(bt):
     return pd.DataFrame({
-        "Stat": bt.stat, "Used": bt.source, "Games": bt.games, "Avg Miss (model)": bt.mae_model.round(2),
+        "Stat": bt.stat, "Used": bt.source, "Learner": bt.method, "Games": bt.games, "Avg Miss (model)": bt.mae_model.round(2),
         "Avg Miss (recent avg)": bt.mae_recent_average.round(2), "Better by %": bt.gain_pct.round(1),
         "Inside 80% Range": (100 * bt.inside_80pct_range).round(0), "Rest Features Added %": bt.rest_gain_pct.round(2), "Teammates-Out Added %": bt.teammate_gain_pct.round(2),
         "Confident Picks (58%+)": bt.confident_picks, "Confident Hit Rate %": (100 * bt.confident_hit_rate).round(1),
     })
+
+
+def models_tab(bt, mc):
+    """Every learner's error on the held-out season, side by side, and how the Monte Carlo sum compares."""
+    out = pd.DataFrame({"Stat": bt.stat, "Best Learner": bt.method, "XGBoost Miss": bt.mae_xgb.round(3),
+                        "Random Forest Miss": bt.mae_rf.round(3), "Gradient Boost Miss": bt.mae_hgb.round(3),
+                        "All Three Averaged Miss": bt.mae_ensemble.round(3),
+                        "Recent Average Miss": bt.mae_recent_average.round(3)})
+    mc = mc.rename(columns={"Used": "Chance Method"})
+    return out.merge(mc.drop(columns=["Coin-flip Brier"]), on="Stat", how="left").fillna({"Chance Method": "direct"})
 
 
 def style(ws, df, widths=None, wrap=()):
@@ -130,12 +143,14 @@ def build_tabs():
     """The five analysis tabs as DataFrames, plus the projections and per-stat distributions behind them."""
     p = model.load()
     bt = pd.read_csv(PROCESSED / "backtest.csv")
+    mc = pd.read_csv(PROCESSED / "mc_backtest.csv")
     dists = pickle.load(open(PROCESSED / "dists.pkl", "rb"))
     proj = model.project(p, dists)
     proj.to_csv(OUTPUT / "projections.csv", index=False)
     injuries = pd.DataFrame(json.loads((RAW / "injuries.json").read_text()))
     tabs = {"Overview": overview_tab(bt), "Props vs Polymarket": props.edges(proj, dists, injuries),
-            "Player Projections": projections_tab(proj, injuries), "Games": games_tab(), "Backtest": backtest_tab(bt)}
+            "Player Projections": projections_tab(proj, injuries), "Games": games_tab(), "Backtest": backtest_tab(bt),
+            "Model Comparison": models_tab(bt, mc)}
     if tabs["Props vs Polymarket"].empty:
         tabs["Props vs Polymarket"] = pd.DataFrame({"Note": ["No live Polymarket prop prices matched an upcoming game right now."]})
     return tabs, proj, dists, injuries

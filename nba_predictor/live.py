@@ -17,7 +17,7 @@ import props
 import publish
 from config import CURRENT_SEASON, MEMORY, OUTPUT, PROCESSED, RAW, SPREADSHEET_ID, STATS
 from core import gsheets, styling
-from core.distributions import over_prob
+from sim import Chances
 from core.polymarket import norm_name
 from core.slips import (INBOX_COLS, LEDGER_COLS, PLATFORMS, account_tab, balance, build_slips, ensure_columns,
                         load_csv, place_proposals, refresh_proposals, settle as settle_slips, slips_tab,
@@ -70,6 +70,7 @@ def log_predictions(proj, dists, stamp):
     if pm.empty:
         return log
     proj = proj.assign(key=proj.player.map(norm_name))
+    chances = Chances(proj, dists)
     final = final_games()
     rows = []
     for r in pm.itertuples():
@@ -80,8 +81,8 @@ def log_predictions(proj, dists, stamp):
         disp, use_model = dists[r.stat]
         rows.append({"game_id": str(p.game_id), "date": r.date, "player_id": p.player_id, "player": p.player,
                      "stat": r.stat, "line": r.line,
-                     "p_over": float(over_prob(p[f"{r.stat}_dist"], p[f"{r.stat}_center"], p[f"{r.stat}_scale"], r.line)),
-                     "projection": float(p[r.stat]), "source": "model" if use_model else "recent average",
+                     "p_over": chances.over(hit.index[0], r.stat, r.line),
+                     "projection": float(p[r.stat]), "source": dists["_methods"][r.stat] if use_model else "recent average",
                      "over_price": r.over_price, "under_price": r.under_price, "last_logged": stamp})
     new = pd.DataFrame(rows)
     if new.empty:
@@ -139,11 +140,11 @@ def score_legs(proj, dists, inbox, tips, injuries) -> pd.DataFrame:
     pm, _ = props.polymarket_props()
     out_ids = set(injuries[injuries.status == "Out"].player_id) if len(injuries) else set()
     proj = proj[~proj.player_id.isin(out_ids)].assign(key=lambda d: d.player.map(norm_name))
+    chances = Chances(proj, dists)
     rows = []
 
     def leg(p, stat, line, source, pm_row):
-        disp, use_model = dists[stat]
-        p_over = float(over_prob(p[f"{stat}_dist"], p[f"{stat}_center"], p[f"{stat}_scale"], line))
+        p_over = chances.over(p.name, stat, line)
         pick = "OVER" if p_over >= 0.5 else "UNDER"
         price = np.nan
         if pm_row is not None:
@@ -242,7 +243,7 @@ def run_picker(proj, dists, injuries, inbox, stamp):
 styling.configure(
     tab_colors={**{t: styling.rgb(0.16, 0.45, 0.82) for t in ("Props vs Polymarket", "Picker Slips")},
                 **{t: styling.rgb(0.93, 0.55, 0.13) for t in ("Player Projections", "Games")},
-                **{t: styling.rgb(0.45, 0.47, 0.52) for t in ("Overview", "Backtest", "Prop Accuracy")}},
+                **{t: styling.rgb(0.45, 0.47, 0.52) for t in ("Overview", "Backtest", "Prop Accuracy", "Model Comparison")}},
     frozen_cols={"Player Projections": 1, "Props vs Polymarket": 1, "Picker Slips": 2, "Picker Account": 2,
                  "Picker Legs": 1})
 
@@ -253,7 +254,7 @@ def publish_sheet(analysis, picker_tabs):
     tabs = {**analysis, **picker_tabs}
     write_picker_tabs(sh, tabs, INBOX_TAB, INBOX_COLS, SLIPS_TAB, list(STATS.values()))
     order = ["Overview", "Props vs Polymarket", "Player Projections", "Games", SLIPS_TAB, ACCOUNT_TAB, LEGS_TAB,
-             ACCURACY_TAB, "Backtest", INBOX_TAB]
+             ACCURACY_TAB, "Backtest", "Model Comparison", INBOX_TAB]
     ids = {ws.title: ws.id for ws in sh.worksheets()}
     sh.batch_update({"requests": [{"updateSheetProperties": {"properties": {"sheetId": ids[n], "index": i},
                                                              "fields": "index"}} for i, n in enumerate(order) if n in ids]})

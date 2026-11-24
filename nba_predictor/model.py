@@ -8,12 +8,19 @@ Production projections train on every finished game and reuse the evaluation dis
 """
 import numpy as np
 import pandas as pd
-from sklearn.ensemble import HistGradientBoostingRegressor
+from sklearn.ensemble import HistGradientBoostingRegressor, RandomForestRegressor
+from sklearn.impute import SimpleImputer
+from sklearn.pipeline import make_pipeline
+from xgboost import XGBRegressor
 
 from config import COUNT_STATS, CURRENT_SEASON, MIN_ROTATION_MINUTES, PROCESSED, STATS
 from core.distributions import choose_dispersion, quantile
 
 GBM = dict(max_depth=3, learning_rate=0.05, max_iter=300, min_samples_leaf=25, l2_regularization=1.0, random_state=7)
+RF = dict(n_estimators=200, min_samples_leaf=20, max_features=0.4, n_jobs=-1, random_state=7)
+XGB = dict(n_estimators=300, max_depth=4, learning_rate=0.04, subsample=0.8, colsample_bytree=0.7, min_child_weight=20,
+           reg_lambda=2.0, n_jobs=-1, random_state=7, tree_method="hist")
+METHODS = ("hgb", "rf", "xgb", "ensemble")
 FORM_STATS = ["min", "pts", "reb", "ast", "tpm", "stl", "blk", "tov", "fga", "fta", "starter", "pra"]
 X = (["form_" + c for c in FORM_STATS] + ["last5_min", "last5_pts", "last5_reb", "last5_ast", "home", "starter_last",
      "player_rest_days", "games_missed", "rest_days", "b2b", "opp_rest_days", "opp_b2b", "exp_margin", "total_line",
@@ -54,41 +61,54 @@ def trainable(p):
 
 
 class Fitted:
-    """A booster plus the columns it was trained on (columns with no data in the training rows are dropped,
-    e.g. betting lines for the 2024-25 season)."""
+    """A regressor (gradient boosting, random forest, XGBoost, or the mean of all three) plus the columns it was
+    trained on (columns with no data in the training rows are dropped, e.g. betting lines for 2024-25)."""
 
-    def __init__(self, rows, stat, cols):
+    def __init__(self, rows, stat, cols, method="hgb"):
         self.cols = [c for c in cols if rows[c].notna().any()]
-        self.m = HistGradientBoostingRegressor(**GBM).fit(rows[self.cols], rows[stat])
+        x, y = rows[self.cols], rows[stat]
+        self.ms = []
+        if method in ("hgb", "ensemble"):
+            self.ms.append(HistGradientBoostingRegressor(**GBM).fit(x, y))
+        if method in ("rf", "ensemble"):
+            self.ms.append(make_pipeline(SimpleImputer(strategy="median"), RandomForestRegressor(**RF)).fit(x, y))
+        if method in ("xgb", "ensemble"):
+            self.ms.append(XGBRegressor(**XGB).fit(x, y))
 
     def predict(self, df):
-        return self.m.predict(df[self.cols])
+        return np.mean([m.predict(df[self.cols]) for m in self.ms], axis=0)
 
 
-def fit(rows, stat, cols=X):
-    return Fitted(rows, stat, cols)
+def fit(rows, stat, cols=X, method="hgb"):
+    return Fitted(rows, stat, cols, method)
 
 
-def oos(rows, stat, season, cols=X):
+def oos(rows, stat, season, cols=X, method="hgb"):
     tr, te = rows[rows.season < season], rows[rows.season == season]
-    mu = fit(tr, stat, cols).predict(te).clip(0)
+    mu = fit(tr, stat, cols, method).predict(te).clip(0)
     return te, mu
 
 
 def backtest(p):
     rows = trainable(p)
-    report, dists = [], {}
+    report, dists, methods, held = [], {}, {}, {}
     for stat in STATS:
-        cal_te, cal_mu = oos(rows, stat, CURRENT_SEASON - 1)
-        ev, ev_mu = oos(rows, stat, CURRENT_SEASON)
+        # Four candidate learners; the winner is the lowest error on the EARLIER season (never on the evaluation season).
+        cal, evs = {}, {}
+        for meth in METHODS:
+            cal_te, cal[meth] = oos(rows, stat, CURRENT_SEASON - 1, method=meth)
+            ev, evs[meth] = oos(rows, stat, CURRENT_SEASON, method=meth)
+        best = min(METHODS, key=lambda k: np.mean(np.abs(cal[k] - cal_te[stat].values)))
+        cal_mu, ev_mu = cal[best], evs[best]
+        mae = {k: float(np.mean(np.abs(evs[k] - ev[stat].values))) for k in METHODS}
         # Use the model for a stat only if it clearly beat the recent average on the EARLIER season.
         use_model = beats_average(cal_te, cal_mu, stat) >= 2
         ev_mu_model = ev_mu
         if not use_model:
             cal_mu = baseline(cal_te, stat).fillna(cal_te[stat].mean()).values
             ev_mu = baseline(ev, stat).fillna(ev[stat].mean()).values
-        ev_nr = fit(rows[rows.season < CURRENT_SEASON], stat, NO_REST).predict(ev).clip(0)
-        ev_na = fit(rows[rows.season < CURRENT_SEASON], stat, NO_ABS).predict(ev).clip(0)
+        ev_nr = fit(rows[rows.season < CURRENT_SEASON], stat, NO_REST, best).predict(ev).clip(0)
+        ev_na = fit(rows[rows.season < CURRENT_SEASON], stat, NO_ABS, best).predict(ev).clip(0)
         err_a, err_m = np.abs(ev_na - ev[stat].values), np.abs(ev_mu_model - ev[stat].values)
         d_a = err_a - err_m
         disp, probs = choose_dispersion(stat in COUNT_STATS, cal_mu, cal_te[stat].values, ev_mu, ev[stat].values,
@@ -99,7 +119,7 @@ def backtest(p):
         base = baseline(ev, stat)
         absb = np.abs(base.fillna(base.mean()).values - y)
         diff = absb - np.abs(ev_mu - y)
-        report.append({"stat": STATS[stat], "source": "model" if use_model else "recent average", "games": len(ev), "mae_model": float(np.mean(np.abs(ev_mu - y))),
+        report.append({"stat": STATS[stat], "source": "model" if use_model else "recent average", "method": best, **{f"mae_{k}": v for k, v in mae.items()}, "games": len(ev), "mae_model": float(np.mean(np.abs(ev_mu - y))),
                        "mae_recent_average": float(np.mean(absb)),
                        "gain_pct": float(100 * (np.mean(absb) - np.mean(np.abs(ev_mu - y))) / np.mean(absb)),
                        "t_vs_average": float(diff.mean() / (diff.std(ddof=1) / np.sqrt(len(diff)))),
@@ -109,6 +129,9 @@ def backtest(p):
                        "inside_80pct_range": float(np.mean((y >= lo) & (y <= hi))), "dist": disp.dist,
                        "confident_picks": probs["confident_picks"], "confident_hit_rate": probs["confident_hit_rate"]})
         dists[stat] = (disp, use_model)
+        methods[stat] = best
+        held[stat] = {"cal_ix": cal_te.index.values, "cal_mu": cal_mu, "ev_ix": ev.index.values, "ev_mu": ev_mu}
+    dists["_methods"], dists["_held"] = methods, held  # chosen learner per stat; held-out predictions for the simulation
     return pd.DataFrame(report), dists
 
 
@@ -120,7 +143,7 @@ def project(p, dists):
                "player_rest_days", "games_missed", "rest_days", "b2b", "exp_margin", "total_line"]].copy()
     for stat in STATS:
         disp, use_model = dists[stat]
-        mu = (fit(rows, stat).predict(fut).clip(0) if use_model
+        mu = (fit(rows, stat, method=dists['_methods'][stat]).predict(fut).clip(0) if use_model
               else baseline(fut, stat).fillna(rows[stat].mean()).values)
         center, scale = disp.params(mu)
         out[stat] = mu
