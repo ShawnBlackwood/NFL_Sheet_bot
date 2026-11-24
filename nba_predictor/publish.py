@@ -197,9 +197,10 @@ def main():
                 L = get_column_letter(cols.index("Edge (pts)") + 1)
                 ws.conditional_formatting.add(f"{L}2:{L}{ws.max_row}", ColorScaleRule(start_type="num", start_value=0, start_color="FFFFFF",
                                                                                       end_type="num", end_value=8, end_color="8FD19E"))
-                S = get_column_letter(cols.index("Side") + 1)
-                ws.conditional_formatting.add(f"{S}2:{S}{ws.max_row}", FormulaRule(formula=[f'{S}2="Over"'], font=Font(bold=True, color="1E7B34")))
-                ws.conditional_formatting.add(f"{S}2:{S}{ws.max_row}", FormulaRule(formula=[f'{S}2="Under"'], font=Font(bold=True, color="21579C")))
+                if "Side" in cols:  # not every tab with an edge has a side (Likely Overs is all Overs)
+                    S = get_column_letter(cols.index("Side") + 1)
+                    ws.conditional_formatting.add(f"{S}2:{S}{ws.max_row}", FormulaRule(formula=[f'{S}2="Over"'], font=Font(bold=True, color="1E7B34")))
+                    ws.conditional_formatting.add(f"{S}2:{S}{ws.max_row}", FormulaRule(formula=[f'{S}2="Under"'], font=Font(bold=True, color="21579C")))
             if "Injury Report" in cols:
                 I = get_column_letter(cols.index("Injury Report") + 1)
                 for word, fill in (("Day-To-Day", AMBER), ("Questionable", AMBER), ("Doubtful", RED), ("Out", RED)):
