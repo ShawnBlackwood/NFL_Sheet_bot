@@ -1,0 +1,63 @@
+"""Polymarket NHL: moneylines and totals compared with the team model (before fees)."""
+import json
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+import pandas as pd
+
+from config import RAW
+from core.polymarket import load_snapshot
+from games import total_over
+
+ET = ZoneInfo("America/New_York")
+MIN_LIQUIDITY = 100
+MAX_TRUSTED_EDGE = 8
+
+
+def edges(pred: pd.DataFrame) -> pd.DataFrame:
+    """One row per priced side: moneyline for each team, and Over/Under for each listed total."""
+    fetched, events = load_snapshot(RAW / "polymarket.json.gz")
+    if not events or pred.empty:
+        return pd.DataFrame()
+    up = json.loads((RAW / "upcoming.json").read_text())
+    names = {g["game_id"]: {v["name"]: k for k, v in g["teams"].items()} for g in up}
+    pred = pred.assign(game_id=pred.game_id.astype(str))
+    by_pair = {(r.date, frozenset(names[r.game_id])): r for r in pred.itertuples() if r.game_id in names}
+    rows = []
+    for ev in events:
+        ml = next((m for m in ev.get("markets", []) if m.get("sportsMarketType") == "moneyline"), None)
+        if ml is None or not ml.get("gameStartTime"):
+            continue
+        teams = json.loads(ml["outcomes"]) if isinstance(ml.get("outcomes"), str) else ml["outcomes"]
+        start = datetime.fromisoformat(ml["gameStartTime"].replace(" ", "T").replace("+00", "+00:00")).astimezone(ET)
+        g = by_pair.get((start.date().isoformat(), frozenset(teams)))
+        if g is None:
+            continue
+        home_name = next(n for n, a in names[g.game_id].items() if a == g.home)
+        for m in ev.get("markets", []):
+            typ = m.get("sportsMarketType")
+            bid, ask = m.get("bestBid"), m.get("bestAsk")
+            if typ not in ("moneyline", "totals") or m.get("closed") or not m.get("acceptingOrders", True) \
+                    or bid is None or ask is None:
+                continue
+            outs = json.loads(m["outcomes"]) if isinstance(m.get("outcomes"), str) else m.get("outcomes")
+            liq = m.get("liquidityNum")
+            if typ == "moneyline":
+                p0 = g.p_home if outs[0] == home_name else 1 - g.p_home
+                sides = [(f"Moneyline: {outs[0]}", p0, float(ask)), (f"Moneyline: {outs[1]}", 1 - p0, float(1 - bid))]
+            else:
+                line = float(m["line"])
+                po = float(total_over(g.lam_home, g.lam_away, line))
+                sides = [(f"Total {line:g}: Over", po, float(ask)), (f"Total {line:g}: Under", 1 - po, float(1 - bid))]
+            for label, prob, price in sides:
+                rows.append({"Game": f"{g.away} @ {g.home}", "Tip (ET)": start.strftime("%a %-I:%M %p"), "Market": label,
+                             "Bot Chance %": round(100 * prob, 1), "Price ¢": round(100 * price, 1),
+                             "Edge (pts)": round(100 * (prob - price), 1), "Liquidity $": round(liq) if liq else None,
+                             "game_id": g.game_id})
+    df = pd.DataFrame(rows)
+    if df.empty:
+        return df
+    df = df[df["Price ¢"].between(5, 95) & (df["Liquidity $"].fillna(0) >= MIN_LIQUIDITY)]
+    df["Note"] = ["Edge over 8 points: more often a model miss than an opportunity" if e > MAX_TRUSTED_EDGE else ""
+                  for e in df["Edge (pts)"]]
+    return df.sort_values("Edge (pts)", ascending=False).reset_index(drop=True)

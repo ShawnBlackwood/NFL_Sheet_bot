@@ -1,0 +1,129 @@
+"""Builds every analysis tab as a DataFrame (the live bot writes them to the Google Sheet and as CSVs)."""
+import json
+import pickle
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import numpy as np
+import pandas as pd
+
+import games
+import markets
+import model
+from config import GOALIE_STATS, OUTPUT, PROCESSED, RAW, STATS
+from sim import Chances
+
+ET = ZoneInfo("America/New_York")
+HORIZON_DAYS = 3
+
+
+def line_for(mu):
+    return np.floor(np.asarray(mu, float)) + 0.5
+
+
+def overview_tab(bt, mc, team):
+    t = team.iloc[0]
+    used = bt[bt.source == "model"]
+    rows = [
+        ["Sheet", f"NHL · built {datetime.now(ET):%Y-%m-%d %H:%M} ET · regular season, all 32 teams"],
+        ["What it is", "A third sport on the same engine as the NFL and NBA sheets: every finished game's box score from the league's "
+                       "public API (3 seasons), point-in-time form and rest for every player and team, projections for the next "
+                       "3 days, a team model that prices Polymarket moneylines and totals, and the simulated slip accounts."],
+        ["", ""],
+        ["Team model", f"Expected goals for each side (gradient boosting + XGBoost, Poisson loss) → win chance, total goals and spread by exact "
+                       f"Poisson maths. On {int(t.games)} held-out 2026-27 games it picked {t.winner_right_pct:.1f}% of winners (always picking the home team: "
+                       f"{t.home_team_always_pct:.1f}%), Brier {t.brier_bot:.4f} vs {t.brier_home_rate:.4f} for the home-win rate, total-goals error "
+                       f"{t.total_mae_bot:.2f} vs {t.total_mae_league_avg:.2f}. Real but small: hockey is a low-scoring, high-luck sport."],
+        ["Player model", f"Per stat, the best of four learners (gradient boosting, random forest, XGBoost, their average; chosen on the earlier season). "
+                         f"It beats a plain recent average on {len(used)} of {len(bt)} stats ({', '.join(used.stat)}); for the rest the recent average is "
+                         "already as good, so that is what is used. Goalie saves is the clearest gain."],
+        ["Monte Carlo", "Points are goals + assists, so each skater's game is simulated 2,000+ times with stats tied by their real correlation. "
+                        f"Back-test verdict for Points: {mc.iloc[0]['Used']}."],
+        ["No injury feed", "The league publishes no injury report, so upcoming lineups are the players who played in the last 5 games, and a "
+                           "goalie is the team's last starter. Check lineups and the confirmed starting goalie before using any number."],
+        ["", ""],
+        ["Games vs Polymarket", "Every Polymarket NHL moneyline and total with the bot's chance, the price and the edge (before fees), best first. "
+                                "Edges over 8 points are flagged: they are usually model error. Polymarket lists no NHL player props."],
+        ["Game Predictions", "Every game in the next 3 days: win chance, expected goals for each side, expected total, back-to-backs."],
+        ["Player Projections", "Skaters and likely starting goalies for those games: projection and the chance of going over the nearest .5 line, per stat."],
+        ["Picker", "Builds PrizePicks-style slips from lines you paste into the Lines Inbox (there is no public NHL prop feed), grades risk "
+                   "(Green/Yellow/Red) and plays them in simulated PrizePicks, Underdog and Polymarket accounts."],
+        ["Prop Accuracy", "The learner: every projection is logged at its nearest .5 line before the game, every game with the bot's win chance and "
+                          "Polymarket's price, then graded from the box score. Starts empty and fills in as games finish."],
+        ["Important", "Back-test hit rates use proxy lines built from player averages; real lines are sharper, so expect lower. Only bet what you can afford to lose."],
+    ]
+    return pd.DataFrame(rows, columns=["Item", "Detail"])
+
+
+def backtest_tab(bt):
+    return pd.DataFrame({"Stat": bt.stat, "Used": bt.source, "Learner": bt.method, "Games": bt.games,
+                         "Avg Miss (model)": bt.mae_model.round(3), "Avg Miss (recent avg)": bt.mae_recent_average.round(3),
+                         "Better by %": bt.gain_pct.round(1), "Inside 80% Range": (100 * bt.inside_80pct_range).round(0),
+                         "Confident Picks (58%+)": bt.confident_picks, "Confident Hit Rate %": (100 * bt.confident_hit_rate).round(1)})
+
+
+def models_tab(bt, mc):
+    out = pd.DataFrame({"Stat": bt.stat, "Best Learner": bt.method, "XGBoost Miss": bt.mae_xgb.round(3),
+                        "Random Forest Miss": bt.mae_rf.round(3), "Gradient Boost Miss": bt.mae_hgb.round(3),
+                        "All Three Averaged Miss": bt.mae_ensemble.round(3), "Recent Average Miss": bt.mae_recent_average.round(3)})
+    mc = mc.rename(columns={"Used": "Chance Method"}).drop(columns=["Coin-flip Brier"])
+    return out.merge(mc, on="Stat", how="left").fillna({"Chance Method": "direct"})
+
+
+def game_predictions_tab(pred):
+    if pred.empty:
+        return pd.DataFrame({"Note": ["No upcoming games in the next few days."]})
+    p = pred.sort_values(["date", "game_id"])
+    return pd.DataFrame({"Date": p.date, "Away": p.away, "Home": p.home, "Home Win %": (100 * p.p_home).round(1),
+                         "Away Win %": (100 * (1 - p.p_home)).round(1), "Exp Goals Home": p.lam_home.round(2),
+                         "Exp Goals Away": p.lam_away.round(2), "Exp Total": p.exp_total.round(2),
+                         "Home B2B": p.b2b_h.map({1.0: "Yes", 0.0: ""}).fillna(""), "Away B2B": p.b2b_a.map({1.0: "Yes", 0.0: ""}).fillna("")})
+
+
+def projections_tab(proj, dists):
+    ch = Chances(proj, dists)
+    cols = {"Player": proj.name, "Team": proj.team, "Opp": proj.opp, "Date": proj.date, "Home": proj.home.map({1: "Home", 0: "Away"}),
+            "Pos": proj.pos, "TOI (recent)": proj.form_toi.round(1), "Rest": np.where(proj.b2b == 1, "Back-to-back", "")}
+    out = pd.DataFrame(cols)
+    for stat, label in STATS.items():
+        mu = proj[stat]
+        line = line_for(mu.fillna(0))
+        over = [round(100 * ch.over(ix, stat, ln), 1) if m == m else np.nan for ix, m, ln in zip(proj.index, mu, line)]
+        out[label] = mu.round(2)
+        out[f"{label} Line"] = np.where(mu.notna(), line, np.nan)
+        out[f"{label} Over %"] = over
+    out = out.dropna(axis=1, how="all")
+    sk = out["Pos"] != "G"
+    return pd.concat([out[sk].sort_values(["Date", "Team", "TOI (recent)"], ascending=[True, True, False]), out[~sk]],
+                     ignore_index=True)
+
+
+def build_tabs():
+    p = model.load()
+    bt = pd.read_csv(PROCESSED / "backtest.csv")
+    mc = pd.read_csv(PROCESSED / "mc_backtest.csv")
+    team = pd.read_csv(PROCESSED / "team_backtest.csv")
+    dists = pickle.load(open(PROCESSED / "dists.pkl", "rb"))
+    proj_all = model.project(p, dists)
+    cutoff = (datetime.now(ET) + timedelta(days=HORIZON_DAYS)).date().isoformat()
+    proj = proj_all[proj_all.date <= cutoff]
+    tg = pd.read_csv(PROCESSED / "team_games.csv")
+    pred = games.project(tg)
+    pred = pred[pred.date <= cutoff] if len(pred) else pred
+    edges = markets.edges(pred) if len(pred) else pd.DataFrame()
+    proj.to_csv(OUTPUT / "projections.csv", index=False)
+    e_tab = edges.drop(columns="game_id") if len(edges) else pd.DataFrame(
+        {"Note": ["No live Polymarket NHL prices matched an upcoming game right now."]})
+    tabs = {"Overview": overview_tab(bt, mc, team), "Games vs Polymarket": e_tab,
+            "Game Predictions": game_predictions_tab(pred), "Player Projections": projections_tab(proj, dists),
+            "Backtest": backtest_tab(bt), "Model Comparison": models_tab(bt, mc)}
+    return tabs, proj, dists, pred, edges
+
+
+def upcoming_tips():
+    up = json.loads((RAW / "upcoming.json").read_text())
+    return {g["game_id"]: datetime.fromisoformat(g["start_utc"].replace("Z", "+00:00")).astimezone(ET).strftime("%Y-%m-%d %H:%M")
+            for g in up}
+
+
+__all__ = ["build_tabs", "upcoming_tips", "GOALIE_STATS"]

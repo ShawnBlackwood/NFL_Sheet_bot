@@ -104,6 +104,7 @@ def log_predictions(proj, dists, stamp):
 def grade(log):
     """Fill actual and result (OVER / UNDER / VOID) for logged lines whose games are final."""
     act = actuals()
+    log["result"] = log.result.astype(object)  # an all-empty column reloads as numbers; it will hold OVER / UNDER / VOID
     for i, r in log[log.result.isna()].iterrows():
         k = (str(r.game_id), r.player_id)
         if k not in act.index:
