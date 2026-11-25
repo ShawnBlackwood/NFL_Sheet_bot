@@ -1,4 +1,96 @@
 {
- "legs": {},
+ "legs": {
+  "ast|OVER": {
+   "n": 4,
+   "pred": 0.5927,
+   "real": 0.5,
+   "adj": -0.0044,
+   "muted": false
+  },
+  "ast|UNDER": {
+   "n": 31,
+   "pred": 0.8069,
+   "real": 0.7097,
+   "adj": -0.0271,
+   "muted": false
+  },
+  "blk|OVER": {
+   "n": 2,
+   "pred": 0.5144,
+   "real": 0.5,
+   "adj": -0.0004,
+   "muted": false
+  },
+  "blk|UNDER": {
+   "n": 33,
+   "pred": 0.6608,
+   "real": 0.6061,
+   "adj": -0.016,
+   "muted": false
+  },
+  "goals|OVER": {
+   "n": 1,
+   "pred": 0.5424,
+   "real": 0.0,
+   "adj": -0.0067,
+   "muted": false
+  },
+  "goals|UNDER": {
+   "n": 34,
+   "pred": 0.8111,
+   "real": 0.8235,
+   "adj": 0.0037,
+   "muted": false
+  },
+  "hits|OVER": {
+   "n": 6,
+   "pred": 0.5275,
+   "real": 0.6667,
+   "adj": 0.0097,
+   "muted": false
+  },
+  "hits|UNDER": {
+   "n": 29,
+   "pred": 0.6682,
+   "real": 0.5862,
+   "adj": -0.0218,
+   "muted": false
+  },
+  "pts|OVER": {
+   "n": 6,
+   "pred": 0.5381,
+   "real": 0.3333,
+   "adj": -0.0143,
+   "muted": false
+  },
+  "pts|UNDER": {
+   "n": 29,
+   "pred": 0.7455,
+   "real": 0.5517,
+   "adj": -0.0516,
+   "muted": false
+  },
+  "saves|UNDER": {
+   "n": 1,
+   "pred": 0.5739,
+   "real": 1.0,
+   "adj": 0.0053,
+   "muted": false
+  },
+  "sog|OVER": {
+   "n": 13,
+   "pred": 0.5657,
+   "real": 0.3846,
+   "adj": -0.0253,
+   "muted": false
+  },
+  "sog|UNDER": {
+   "n": 22,
+   "pred": 0.6186,
+   "real": 0.5455,
+   "adj": -0.0158,
+   "muted": false
+  }
+ },
  "tiers": {}
 }
