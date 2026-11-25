@@ -143,7 +143,7 @@ def accuracy_tab(log) -> pd.DataFrame:
     for stat, d in [("All stats", g)] + [(STATS[s], x) for s, x in g.groupby("stat")]:
         c = d[d.conf >= 0.58]
         rows.append({"Stat": stat, "Lines graded": len(d), "Lean Right %": round(100 * d.lean_right.mean(), 1),
-                     "Confident (58%+)": len(c), "Confident Right %": round(100 * c.lean_right.mean(), 1) if len(c) else np.nan,
+                     "Confident Lines (58 and up)": len(c), "Confident Right %": round(100 * c.lean_right.mean(), 1) if len(c) else np.nan,
                      "Bot Brier": round(((d.p_over - d.won) ** 2).mean(), 4),
                      "Polymarket Brier": round(((d.market_p - d.won) ** 2).mean(), 4)})
     return pd.DataFrame(rows)
