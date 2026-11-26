@@ -62,6 +62,13 @@ CANDIDATES = [
     {"name": "gbm-d2-fast", "params": {"max_depth": 2, "learning_rate": 0.08, "max_iter": 300, "min_samples_leaf": 20},
      "decay": 0.85},
     {"name": "gbm-d3-reg", "params": {"max_iter": 400, "min_samples_leaf": 60, "l2_regularization": 5.0}, "decay": 0.85},
+    # Poisson loss suits stats that can't go below zero and run right-skewed (yardage, catches).
+    # Back-tested on 2026 (trained on 2023-25): RB and QB rushing yards 1.4-3.2% lower error,
+    # WR/TE receiving yards and targets about 1% (t >= 2); QB passing volume about 2% worse, so the
+    # promotion gate leaves passing on its current setting.
+    {"name": "gbm-d3-poisson", "params": {"loss": "poisson"}, "decay": 1.0},
+    {"name": "gbm-d4-slow-poisson", "params": {"loss": "poisson", "max_depth": 4, "learning_rate": 0.03,
+                                               "max_iter": 500, "min_samples_leaf": 40}, "decay": 1.0},
 ]
 DEFAULT_DECISIONS = {"min_edge_game": 0.03, "min_edge_prop": 0.06, "kelly_fraction": 0.25, "max_stake": 0.02,
                      "max_exposure": 0.10, "pp_margin": 0.02, "market_weight": DEFAULT_W, "log": []}
