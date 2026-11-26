@@ -8,10 +8,10 @@
    "muted": false
   },
   "Fantasy Score|UNDER": {
-   "n": 10,
-   "pred": 0.7373,
-   "real": 0.6,
-   "adj": -0.0153,
+   "n": 11,
+   "pred": 0.7375,
+   "real": 0.5455,
+   "adj": -0.0232,
    "muted": false
   },
   "Pass Attempts|OVER": {
@@ -43,10 +43,10 @@
    "muted": false
   },
   "Pass TDs|UNDER": {
-   "n": 3,
-   "pred": 0.7257,
-   "real": 0.6667,
-   "adj": -0.0021,
+   "n": 4,
+   "pred": 0.731,
+   "real": 0.75,
+   "adj": 0.0009,
    "muted": false
   },
   "Pass Yards|OVER": {
@@ -71,17 +71,17 @@
    "muted": false
   },
   "Receiving Yards|UNDER": {
-   "n": 10,
-   "pred": 0.7396,
-   "real": 0.8,
-   "adj": 0.0067,
+   "n": 11,
+   "pred": 0.7398,
+   "real": 0.8182,
+   "adj": 0.0095,
    "muted": false
   },
   "Receptions|UNDER": {
-   "n": 17,
-   "pred": 0.7305,
-   "real": 0.6471,
-   "adj": -0.0146,
+   "n": 19,
+   "pred": 0.7318,
+   "real": 0.6316,
+   "adj": -0.0192,
    "muted": false
   },
   "Rush Attempts|UNDER": {
@@ -113,10 +113,10 @@
    "muted": false
   },
   "Rush+Rec Yds|UNDER": {
-   "n": 9,
-   "pred": 0.7307,
-   "real": 0.8889,
-   "adj": 0.016,
+   "n": 11,
+   "pred": 0.7328,
+   "real": 0.9091,
+   "adj": 0.0213,
    "muted": false
   },
   "Targets|UNDER": {
