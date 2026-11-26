@@ -7,7 +7,7 @@ import pandas as pd
 
 from config import MEMORY, POLYMARKET_PROPS, RAW, STATS
 from sim import Chances
-from core.market import blend, read_weight
+from core.market import bet_verdict, blend, read_weight
 from core.polymarket import load_snapshot, norm_name
 
 ET = ZoneInfo("America/New_York")
@@ -71,8 +71,10 @@ def edges(proj: pd.DataFrame, dists: dict, injuries: pd.DataFrame) -> pd.DataFra
     df = df[~df["Injury Report"].isin(["Out"])]  # a player ruled out has no prop
     df = df[df["Price ¢"].between(5, 95) & (df["Liquidity $"].fillna(0) >= MIN_LIQUIDITY)]
     df["Note"] = np.where(df["Raw Edge (pts)"] > MAX_TRUSTED_EDGE, "Raw gap over 8 points: more often a model miss than an opportunity", "")
-    # In the order the games start (soonest first), best anchored edge first within each game time.
-    df = df.sort_values(["tip_utc", "Edge (pts)"], ascending=[True, False]).reset_index(drop=True)
+    df["Bet?"] = bet_verdict(df["Bot Chance %"] / 100, df["Price ¢"] / 100)
+    # In the order the games start (soonest first); within each game time, sides that pass the bet rule first, then best edge.
+    df = (df.assign(_bet=df["Bet?"].eq("Bet")).sort_values(["tip_utc", "_bet", "Edge (pts)"], ascending=[True, False, False])
+          .drop(columns="_bet").reset_index(drop=True))
     return df.drop(columns="player_id")
 
 

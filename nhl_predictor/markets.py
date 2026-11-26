@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 
 from config import MEMORY, RAW
-from core.market import blend, read_weight
+from core.market import bet_verdict, blend, read_weight
 from core.polymarket import load_snapshot
 from games import total_over
 
@@ -65,5 +65,7 @@ def edges(pred: pd.DataFrame) -> pd.DataFrame:
     df = df[df["Price ¢"].between(5, 95) & (df["Liquidity $"].fillna(0) >= MIN_LIQUIDITY)]
     df["Note"] = ["Raw gap over 8 points: more often a model miss than an opportunity" if e > MAX_TRUSTED_EDGE else ""
                   for e in df["Raw Edge (pts)"]]
-    # In the order the games start (soonest first), best anchored edge first within each game time.
-    return df.sort_values(["tip_utc", "Edge (pts)"], ascending=[True, False]).reset_index(drop=True)
+    df["Bet?"] = bet_verdict(df["Bot Chance %"] / 100, df["Price ¢"] / 100)
+    # In the order the games start (soonest first); within each game time, sides that pass the bet rule first, then best edge.
+    return (df.assign(_bet=df["Bet?"].eq("Bet")).sort_values(["tip_utc", "_bet", "Edge (pts)"], ascending=[True, False, False])
+            .drop(columns="_bet").reset_index(drop=True))

@@ -8,6 +8,7 @@ Two ideas, shared by every sport:
   clv_table(...)                closing line value: did the market move toward the side the bot took after it took it? It needs far
                                 fewer bets than profit to show whether an edge is real."""
 import json
+import os
 from pathlib import Path
 
 import numpy as np
@@ -68,6 +69,49 @@ def read_weight(path: Path, default: float = DEFAULT_W) -> float:
         return default
 
 
+# ---------------------------------------------------------------- the bet rule
+# Graded results (Nov 26, 2026: NBA 60 bets, NHL 10, college 161) showed every sheet predicting better than Polymarket
+# but losing money on its bets: ROI -29% (NBA), -13% (NHL), -10% (college). The losses came from two places:
+#   * heavy favourites (75-95 cents), where a win pays little and one miss wipes out several wins, and
+#   * very wide gaps between the bot and the market, which are more often a model miss than a mispriced line.
+# The only band that made money was a moderate gap (college: 6-10 points, +48% on 38 bets). So a side is only bet
+# when the bot's raw chance beats the price by BET_MIN_GAP to BET_MAX_GAP and the price is BET_MIN_PRICE to
+# BET_MAX_PRICE. Everything else is still shown and still graded, so the CLV Report keeps checking the rule.
+BET_MIN_GAP = float(os.environ.get("BET_MIN_GAP", 0.06))
+BET_MAX_GAP = float(os.environ.get("BET_MAX_GAP", 0.12))
+BET_MIN_PRICE = float(os.environ.get("BET_MIN_PRICE", 0.15))
+BET_MAX_PRICE = float(os.environ.get("BET_MAX_PRICE", 0.75))
+BET_RULE_LABEL = (f"Bet rule: gap {100 * BET_MIN_GAP:g}-{100 * BET_MAX_GAP:g} pts, "
+                  f"price {100 * BET_MIN_PRICE:g}-{100 * BET_MAX_PRICE:g}c")
+
+
+def bet_ok(p_raw, price):
+    """True where the side passes the bet rule. p_raw: the bot's own chance (before anchoring); price: cost to buy (0-1)."""
+    p_raw, price = np.asarray(p_raw, float), np.asarray(price, float)
+    gap = p_raw - price
+    return (gap >= BET_MIN_GAP - 1e-9) & (gap <= BET_MAX_GAP + 1e-9) & (price >= BET_MIN_PRICE) & (price <= BET_MAX_PRICE)
+
+
+def bet_verdict(p_raw, price) -> list:
+    """'Bet' or the reason a side is not bet, for the sheets' Bet? column."""
+    out = []
+    for p, c in zip(np.asarray(p_raw, float), np.asarray(price, float)):
+        gap = p - c
+        if not (p == p and c == c):
+            out.append("")
+        elif c > BET_MAX_PRICE:
+            out.append(f"No: heavy favourite (over {100 * BET_MAX_PRICE:g}c)")
+        elif c < BET_MIN_PRICE:
+            out.append(f"No: long shot (under {100 * BET_MIN_PRICE:g}c)")
+        elif gap > BET_MAX_GAP + 1e-9:
+            out.append(f"No: gap over {100 * BET_MAX_GAP:g} pts (likely model miss)")
+        elif gap < BET_MIN_GAP - 1e-9:
+            out.append("No: bot sides with the market" if gap <= 0 else f"No: gap under {100 * BET_MIN_GAP:g} pts")
+        else:
+            out.append("Bet")
+    return out
+
+
 EDGE_BINS = [(-1.0, 0.0, "Bot disagreed the other way"), (0.0, 0.03, "0-3 pts"), (0.03, 0.06, "3-6 pts"),
              (0.06, 0.10, "6-10 pts"), (0.10, 1.0, "10+ pts")]
 
@@ -92,6 +136,17 @@ def clv_table(p0, price0, close_fair, result=None, entry_fair=None) -> pd.DataFr
     rows = []
     for lo, hi, label in [(-1.0, 1.0, "All")] + EDGE_BINS:
         s = d[(d.edge0 >= lo) & (d.edge0 < hi)] if label != "All" else d
+        if s.empty:
+            continue
+        g = s[s.y.isin([0, 1])]
+        rows.append({"Bot's edge when priced": label, "Sides": len(s), "Avg edge (pts)": round(100 * s.edge0.mean(), 1),
+                     "Avg CLV (pts)": round(100 * s.clv.mean(), 2), "Market moved our way %": round(100 * (s.clv > 0).mean(), 1),
+                     "Graded": len(g), "Won %": round(100 * g.y.mean(), 1) if len(g) else np.nan,
+                     "ROI at entry price %": round(100 * float(np.mean(np.where(g.y == 1, 1 / g.price0 - 1, -1))), 1) if len(g) else np.nan})
+    # The bet rule against everything else: the rule is only worth keeping if its rows beat the rest here.
+    ok = bet_ok(d.p0, d.price0)
+    for mask, label in ((ok, BET_RULE_LABEL), (~ok, "Outside the bet rule")):
+        s = d[mask]
         if s.empty:
             continue
         g = s[s.y.isin([0, 1])]

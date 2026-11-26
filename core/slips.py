@@ -7,7 +7,8 @@ Pure slip maths and the simulated-bank mechanics, moved out of nfl_predictor/bot
   * the Picker Slips / Picker Account tables
 
 A sport supplies (1) scored legs: a DataFrame with game_id, kickoff, player_id, player, team, opp, stat, line,
-pick, p, projection, source, pm_line, pm_price, pm_liquidity, pm_market, note; and (2) a function that
+pick, p, projection, source, pm_line, pm_price, pm_liquidity, pm_market, note (optionally pm_bet: False keeps a
+leg out of the Polymarket basket); and (2) a function that
 returns HIT / MISS / VOID for a list of legs once their games are final (or None while they are not).
 """
 import hashlib
@@ -164,7 +165,10 @@ MIN_STAKE = 1.0  # no slip is ever staked under $1
 
 def pm_basket(legs, stake):
     """Polymarket has no parlays: split the stake across legs that have a market, at the ask."""
-    avail = [l for l in legs if l.get("pm_price") == l.get("pm_price") and 0.02 < (l.get("pm_price") or 0) < 0.98]
+    # Only legs whose Polymarket price passes the bet rule (core.market.bet_ok) are bought; legs without a pm_bet flag
+    # (sports that do not set one) keep the old behaviour.
+    avail = [l for l in legs if l.get("pm_price") == l.get("pm_price") and 0.02 < (l.get("pm_price") or 0) < 0.98
+             and l.get("pm_bet", True)]
     if not avail:
         return [], 0.0
     per = stake / len(legs)  # same per-leg amount as an even split; unavailable legs stay in cash
