@@ -8,7 +8,7 @@ import pandas as pd
 from scipy.stats import norm
 
 from config import LEAGUES, MEMORY, RAW
-from core.market import blend, read_weight
+from core.market import bet_ok, bet_verdict, blend, read_weight
 from core.polymarket import load_snapshot, norm_name
 
 ET = ZoneInfo("America/New_York")
@@ -79,11 +79,14 @@ def edges(league, full: pd.DataFrame) -> pd.DataFrame:
                     "_type": typ})
         for typ, lst in per_game.items():
             ok = [r for r in lst if 5 <= r["Price ¢"] <= 95 and r["Liquidity $"] >= MIN_LIQUIDITY]
-            ok.sort(key=lambda r: -r["Edge (pts)"])
+            ok.sort(key=lambda r: (not bool(bet_ok(r["Bot Chance %"] / 100, r["Price ¢"] / 100)), -r["Edge (pts)"]))  # bet-rule lines first
             rows += ok if typ == "moneyline" else ok[:KEEP_PER_GAME]
     df = pd.DataFrame(rows)
     if df.empty:
         return df
     df["Note"] = ["Raw gap over 8 points: more often a model miss than an opportunity" if e > 8 else "" for e in df["Raw Edge (pts)"]]
     df.insert(0, "League", LEAGUES[league]["label"])
-    return df.sort_values(["tip_utc", "Edge (pts)"], ascending=[True, False]).reset_index(drop=True)
+    df["Bet?"] = bet_verdict(df["Bot Chance %"] / 100, df["Price ¢"] / 100)
+    # In the order the games start (soonest first); within each game time, sides that pass the bet rule first, then best edge.
+    return (df.assign(_bet=df["Bet?"].eq("Bet")).sort_values(["tip_utc", "_bet", "Edge (pts)"], ascending=[True, False, False])
+            .drop(columns="_bet").reset_index(drop=True))

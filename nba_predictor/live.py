@@ -19,7 +19,7 @@ from config import CURRENT_SEASON, MEMORY, OUTPUT, PROCESSED, RAW, SPREADSHEET_I
 from core import gsheets, styling
 import core.feedback as feedback
 import core.slips as core_slips
-from core.market import blend, clv_table, read_weight, weight
+from core.market import bet_ok, blend, clv_table, read_weight, weight
 from sim import Chances
 from core.polymarket import norm_name
 from core.slips import (INBOX_COLS, LEDGER_COLS, PLATFORMS, account_tab, balance, build_slips, ensure_columns,
@@ -189,6 +189,7 @@ def score_legs(proj, dists, inbox, tips, injuries, fb=None) -> pd.DataFrame:
 
     def leg(p, stat, line, source, pm_row):
         p_over = chances.over(p.name, stat, line)
+        raw_over = p_over  # the bot's own number, before anchoring: the bet rule is judged on it
         # Slips multiply leg chances, so overconfidence compounds: anchor each leg to the market (or to an even line).
         mid = (pm_row.over_price + 1 - pm_row.under_price) / 2 if pm_row is not None else 0.5
         p_over = float(blend(p_over, mid, w))
@@ -197,15 +198,16 @@ def score_legs(proj, dists, inbox, tips, injuries, fb=None) -> pd.DataFrame:
         if muted:
             return  # this group has kept running well under the bot's chance: out of new slips until it recovers
         p_over = p_fb if pick == "OVER" else 1 - p_fb
-        price = np.nan
+        price, pm_bet = np.nan, False
         if pm_row is not None:
             price = pm_row.over_price if pick == "OVER" else pm_row.under_price
+            pm_bet = bool(bet_ok(raw_over if pick == "OVER" else 1 - raw_over, price))  # Polymarket stake only inside the bet rule
         rows.append({"game_id": str(p.game_id), "kickoff": tips.get(str(p.game_id), p.date + " 19:00"),
                      "player_id": p.player_id, "player": p.player, "team": p.team, "opp": p.opp, "stat": stat,
                      "line": float(line), "pick": pick, "p": max(p_over, 1 - p_over), "projection": float(p[stat]),
                      "source": source, "pm_line": pm_row.line if pm_row is not None else np.nan, "pm_price": price,
                      "pm_liquidity": pm_row.liquidity if pm_row is not None else np.nan,
-                     "pm_market": "", "note": ""})
+                     "pm_market": "", "pm_bet": pm_bet, "note": ""})
 
     def nearest(p, stat, line):
         if pm.empty:
