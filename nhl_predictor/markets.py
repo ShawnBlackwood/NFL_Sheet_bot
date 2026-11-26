@@ -66,6 +66,8 @@ def edges(pred: pd.DataFrame) -> pd.DataFrame:
     df["Note"] = ["Raw gap over 8 points: more often a model miss than an opportunity" if e > MAX_TRUSTED_EDGE else ""
                   for e in df["Raw Edge (pts)"]]
     df["Bet?"] = bet_verdict(df["Bot Chance %"] / 100, df["Price ¢"] / 100)
+    # The buy price can sit well above the midpoint on a thin book: no bet unless the anchored edge at that price is positive.
+    df.loc[df["Bet?"].eq("Bet") & (df["Edge (pts)"] <= 0), "Bet?"] = "No: price too far above the market midpoint"
     # In the order the games start (soonest first); within each game time, sides that pass the bet rule first, then best edge.
     return (df.assign(_bet=df["Bet?"].eq("Bet")).sort_values(["tip_utc", "_bet", "Edge (pts)"], ascending=[True, False, False])
             .drop(columns="_bet").reset_index(drop=True))
