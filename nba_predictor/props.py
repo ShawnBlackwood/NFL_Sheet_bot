@@ -9,6 +9,8 @@ from config import MEMORY, POLYMARKET_PROPS, RAW, STATS
 from sim import Chances
 from core.market import bet_verdict, blend, read_weight
 from core.polymarket import load_snapshot, norm_name
+from core.tz import tip_label
+
 
 ET = ZoneInfo("America/New_York")
 MIN_LIQUIDITY = 100       # thinner markets have placeholder-like prices
@@ -34,7 +36,7 @@ def polymarket_props():
                 continue  # in-play prices are not pre-game prices: never show, log or learn from them
             rows.append({"name": m["question"].split(":")[0], "start_utc": start.astimezone(timezone.utc).isoformat(), "key": norm_name(m["question"].split(":")[0]),
                          "stat": stat, "line": float(m["line"]), "over_price": float(ask), "under_price": float(1 - bid),
-                         "date": start.date().isoformat(), "start_et": start.strftime("%a %-I:%M %p"),
+                         "date": start.date().isoformat(), "start_ct": tip_label(start.astimezone(timezone.utc).isoformat()),
                          "liquidity": round(m["liquidityNum"]) if m.get("liquidityNum") is not None else None, "volume": m.get("volumeNum")})
     return pd.DataFrame(rows), fetched_at
 
@@ -57,7 +59,7 @@ def edges(proj: pd.DataFrame, dists: dict, injuries: pd.DataFrame) -> pd.DataFra
         mid = (r.over_price + 1 - r.under_price) / 2  # the market's own chance of Over (bid/ask midpoint)
         for side, prob, price, mkt in (("Over", p_over, r.over_price, mid), ("Under", 1 - p_over, r.under_price, 1 - mid)):
             adj = float(blend(prob, mkt, w))
-            out.append({"Player": p.player, "Team": p.team, "Opp": p.opp, "Date": r.date, "Tip (ET)": r.start_et,
+            out.append({"Player": p.player, "Team": p.team, "Opp": p.opp, "Date": r.date, "Tip (CT)": r.start_ct,
                         "Stat": STATS[r.stat], "Line": r.line, "Side": side, "Bot Chance %": round(100 * prob, 1),
                         "Adjusted Chance %": round(100 * adj, 1), "Price ¢": round(100 * price, 1),
                         "Edge (pts)": round(100 * (adj - price), 1), "Raw Edge (pts)": round(100 * (prob - price), 1),
@@ -91,5 +93,5 @@ def likely_overs(df: pd.DataFrame, min_chance=60.0) -> pd.DataFrame:
     o["Good price?"] = np.where(o["Edge (pts)"] > 0, "Yes", "Priced in")
     o["Why"] = "Projected " + o.Projection.astype(str) + " vs a line of " + o.Line.astype(str)
     o = o.sort_values(["tip_utc", "Adjusted Chance %"], ascending=[True, False])
-    return o[["Player", "Team", "Opp", "Tip (ET)", "Stat", "Line", "Adjusted Chance %", "Price ¢", "Edge (pts)", "Good price?",
+    return o[["Player", "Team", "Opp", "Tip (CT)", "Stat", "Line", "Adjusted Chance %", "Price ¢", "Edge (pts)", "Good price?",
               "Projection", "Why", "Liquidity $", "Injury Report"]].reset_index(drop=True)

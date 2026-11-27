@@ -19,6 +19,7 @@ from config import HORIZON_DAYS, LEAGUES, MEMORY, OUTPUT, PROCESSED, SPREADSHEET
 from core import gsheets, styling
 from core.market import clv_table, weight
 from markets import ET
+from core.tz import CT
 
 LOG_FILE = MEMORY / "pred_log.csv.gz"
 LOG_COLS = ["league", "game_id", "segment", "date", "home", "away", "tip_utc", "margin0", "total0", "p_home0", "margin", "total", "p_home",
@@ -30,7 +31,7 @@ def now_utc():
 
 
 def tip_label(utc):
-    return datetime.fromisoformat(utc.replace("Z", "+00:00")).astimezone(ET).strftime("%a %-I:%M %p")
+    return datetime.fromisoformat(utc.replace("Z", "+00:00")).astimezone(CT).strftime("%a %-I:%M %p")
 
 
 def fair_spread(margin):
@@ -43,7 +44,7 @@ def game_tab(pred, league):
     d = pred[(pred.segment == "Full Game") & (pred.league == league)].sort_values(["start_utc", "game_id"])
     if d.empty:
         return pd.DataFrame({"Note": ["No upcoming games in the next few days."]})
-    return pd.DataFrame({"Date": d.date, "Tip (ET)": d.start_utc.map(tip_label), "Away": d.away, "Home": d.home,
+    return pd.DataFrame({"Date": d.date, "Tip (CT)": d.start_utc.map(tip_label), "Away": d.away, "Home": d.home,
                          "Venue": np.where(d.neutral == 1, "Neutral", "Home court"),
                          "Rank Away": d.rank_a.where(d.rank_a < 99).astype("Int64"), "Rank Home": d.rank_h.where(d.rank_h < 99).astype("Int64"),
                          "Exp Pts Away": d.pts_away.round(1), "Exp Pts Home": d.pts_home.round(1),
@@ -59,7 +60,7 @@ def segment_tab(pred, league):
     order = {s: i for i, s in enumerate(LEAGUES[league]["segments"])}
     d["_o"] = d.segment.map(order)
     d = d.sort_values(["start_utc", "game_id", "_o"])
-    return pd.DataFrame({"Date": d.date, "Tip (ET)": d.start_utc.map(tip_label), "Game": d.away + " at " + d.home, "Segment": d.segment,
+    return pd.DataFrame({"Date": d.date, "Tip (CT)": d.start_utc.map(tip_label), "Game": d.away + " at " + d.home, "Segment": d.segment,
                          "Exp Pts Away": d.pts_away.round(1), "Exp Pts Home": d.pts_home.round(1),
                          "Fair Spread (Home)": fair_spread(d.margin), "Fair Total": (np.round(d.total * 2) / 2),
                          "Home Lead %": (100 * d.p_home).round(1), "Away Lead %": (100 * (1 - d.p_home)).round(1),
@@ -69,7 +70,7 @@ def segment_tab(pred, league):
 def overview_tab(bt):
     c, w = bt[bt.League == "CBB"].set_index("Segment"), bt[bt.League == "WCBB"].set_index("Segment")
     rows = [
-        ["Sheet", f"College basketball · built {datetime.now(ET):%Y-%m-%d %H:%M} ET · Division I, men's (CBB) and women's (WCBB)"],
+        ["Sheet", f"College basketball · built {datetime.now(CT):%Y-%m-%d %H:%M} CT · Division I, men's (CBB) and women's (WCBB)"],
         ["What it is", "Team-level only: expected points for each side, then the fair spread, fair total and winner for the full game and for each "
                        "segment (CBB: two halves; WCBB: four quarters and the two halves). No player props."],
         ["", ""],

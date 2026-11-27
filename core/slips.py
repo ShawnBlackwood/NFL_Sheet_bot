@@ -21,6 +21,8 @@ import numpy as np
 import pandas as pd
 
 from core.gsheets import HEADER_FMT, clean, grid
+from core.tz import et_naive_to_ct
+
 
 # ---- simulated account and payout settings (moved from nfl_predictor/config.py)
 # Simulated starting balance for each platform account (clamped to $50-$100).
@@ -284,7 +286,7 @@ def slips_tab(slips) -> pd.DataFrame:
         "Type": s["mode"] + " " + s.n.astype(int).astype(str) + "-pick",
         "Legs": [leg_text(l) for l in legs], "Chance All Hit %": (100 * s.p_all).round(1),
         "Chance of Profit %": (100 * s.p_profit).round(1), "Expected Return per $1": s.ev.round(2),
-        "First Kickoff (ET)": s.earliest_kickoff.astype(str).str[:16],
+        "First Kickoff (CT)": et_naive_to_ct(s.earliest_kickoff).values,
         "Total Stake $": (pp_st + ud_st + pm_cost).round(2),
         "PrizePicks Stake $": pp_st.round(2),
         "PrizePicks Expected Payout $": (pp_st * s.ev).round(2),

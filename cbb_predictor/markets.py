@@ -10,6 +10,8 @@ from scipy.stats import norm
 from config import LEAGUES, MEMORY, RAW
 from core.market import bet_ok, bet_verdict, blend, read_weight
 from core.polymarket import load_snapshot, norm_name
+from core.tz import CT
+
 
 ET = ZoneInfo("America/New_York")
 MIN_LIQUIDITY = 100
@@ -78,7 +80,7 @@ def edges(league, full: pd.DataFrame) -> pd.DataFrame:
             for label, prob, price, mkt in sides:
                 adj = float(blend(prob, mkt, w))
                 per_game.setdefault(typ, []).append({
-                    "Game": f"{g.away} at {g.home}", "Tip (ET)": start.astimezone(ET).strftime("%a %-I:%M %p"), "Market": label,
+                    "Game": f"{g.away} at {g.home}", "Tip (CT)": start.astimezone(CT).strftime("%a %-I:%M %p"), "Market": label,
                     "Bot Chance %": round(100 * prob, 1), "Adjusted Chance %": round(100 * adj, 1), "Price ¢": round(100 * price, 1),
                     "Edge (pts)": round(100 * (adj - price), 1), "Raw Edge (pts)": round(100 * (prob - price), 1),
                     "Liquidity $": round(liq), "game_id": g.game_id, "Market %": round(100 * mkt, 2), "tip_utc": start.isoformat(),

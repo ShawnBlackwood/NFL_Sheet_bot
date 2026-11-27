@@ -17,6 +17,8 @@ import json
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
+CT = ZoneInfo("America/Chicago")
+
 
 import pandas as pd
 
@@ -43,7 +45,8 @@ def next_gameday(mem: Path):
 
 
 def kick_label(k) -> str:
-    return pd.to_datetime(k).strftime("%a %b %-d, %-I:%M %p")
+    """A stored kickoff (naive Eastern) shown in Central time, as the sheet shows every time."""
+    return pd.to_datetime(k).tz_localize(ET).tz_convert(CT).strftime("%a %b %-d, %-I:%M %p")
 
 
 def preview(mem: Path, date: str, all_bets: bool = False) -> list[dict]:
@@ -120,7 +123,7 @@ def preview(mem: Path, date: str, all_bets: bool = False) -> list[dict]:
     return rows
 
 
-TAB_COLS = ["Section", "Risk", "Play", "Game", "Kickoff (ET)", "Chance %", "Stake $", "Expected Payout $", "Note"]
+TAB_COLS = ["Section", "Risk", "Play", "Game", "Kickoff (CT)", "Chance %", "Stake $", "Expected Payout $", "Note"]
 
 
 def gameday_tab(mem: Path) -> pd.DataFrame:
@@ -138,7 +141,7 @@ def gameday_tab(mem: Path) -> pd.DataFrame:
         "Section": d.section.map(labels), "Risk": d.risk.fillna(""),
         "Play": [p.replace(": ", ":\n", 1).replace("; ", "\n") if sec == "Slip" else p for p, sec in zip(d.play, d.section)],
         "Game": d.game,
-        "Kickoff (ET)": [kick_label(k) if k else "" for k in d.kickoff],
+        "Kickoff (CT)": [kick_label(k) if k else "" for k in d.kickoff],
         "Chance %": d.chance_pct, "Stake $": d.stake_usd, "Expected Payout $": d.expected_payout_usd,
         "Note": d.note.fillna(""),
     })[TAB_COLS]
