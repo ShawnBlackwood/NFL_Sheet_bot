@@ -17,7 +17,7 @@ from config import CURRENT_SEASON, MEMORY, OUTPUT, PROCESSED, RAW, SPREADSHEET_I
 from core import gsheets, styling
 import core.feedback as feedback
 import core.slips as core_slips
-from core.market import blend, clv_table, read_weight, weight
+from core.market import blend, clv_table, load_rule, read_weight, tune_rule, weight
 from core.tz import et_naive_to_ct
 from core.polymarket import norm_name
 from core.slips import (INBOX_COLS, LEDGER_COLS, PLATFORMS, account_tab, balance, build_slips, ensure_columns, load_csv,
@@ -175,6 +175,7 @@ def clv_tab(gl) -> pd.DataFrame:
     entry = np.where(take_home, d.market_home0, 1 - d.market_home0)
     close = np.where(take_home, d.market_home, 1 - d.market_home)
     won = np.where(d.result_home_win.notna(), np.where(take_home, d.result_home_win == 1, d.result_home_win == 0), np.nan)
+    tune_rule(MEMORY / "bet_rule.json", p0, entry, won)  # weekly; the game log keeps midpoints, so those stand in for prices
     t = clv_table(p0, entry, close, won, entry)
     return t if len(t) else pd.DataFrame({"Note": ["Not enough priced games yet."]})
 
@@ -290,6 +291,7 @@ def publish_sheet(tabs):
 
 def main():
     stamp = now_utc().strftime("%Y-%m-%d %H:%M")
+    load_rule(MEMORY / "bet_rule.json")  # the bet rule this bot tuned for itself, if it has earned one
     analysis, proj, dists, pred, edges = publish.build_tabs()
     log, gl = log_predictions(proj, dists, pred, edges, stamp)
     log, gl = grade(log, gl)
