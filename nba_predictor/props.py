@@ -64,7 +64,8 @@ def edges(proj: pd.DataFrame, dists: dict, injuries: pd.DataFrame) -> pd.DataFra
                         "Adjusted Chance %": round(100 * adj, 1), "Price ¢": round(100 * price, 1),
                         "Edge (pts)": round(100 * (adj - price), 1), "Raw Edge (pts)": round(100 * (prob - price), 1),
                         "Projection": round(float(p[r.stat]), 1), "Source": dists["_methods"][r.stat] if use_model else "recent average",
-                        "Liquidity $": r.liquidity, "player_id": p.player_id, "tip_utc": r.start_utc})
+                        "Liquidity $": r.liquidity, "Spread ¢": round(100 * (r.over_price + r.under_price - 1), 1),
+                        "player_id": p.player_id, "tip_utc": r.start_utc})
     df = pd.DataFrame(out)
     if df.empty:
         return df
@@ -73,7 +74,8 @@ def edges(proj: pd.DataFrame, dists: dict, injuries: pd.DataFrame) -> pd.DataFra
     df = df[~df["Injury Report"].isin(["Out"])]  # a player ruled out has no prop
     df = df[df["Price ¢"].between(5, 95) & (df["Liquidity $"].fillna(0) >= MIN_LIQUIDITY)]
     df["Note"] = np.where(df["Raw Edge (pts)"] > MAX_TRUSTED_EDGE, "Raw gap over 8 points: more often a model miss than an opportunity", "")
-    df["Bet?"] = bet_verdict(df["Bot Chance %"] / 100, df["Price ¢"] / 100)
+    df["Pays per $1"] = (100 / df["Price ¢"]).round(2)
+    df["Bet?"] = bet_verdict(df["Bot Chance %"] / 100, df["Price ¢"] / 100, df["Spread ¢"] / 100)
     # The buy price can sit well above the midpoint on a thin book: no bet unless the anchored edge at that price is positive.
     df.loc[df["Bet?"].eq("Bet") & (df["Edge (pts)"] <= 0), "Bet?"] = "No: price too far above the market midpoint"
     # In the order the games start (soonest first); within each game time, sides that pass the bet rule first, then best edge.

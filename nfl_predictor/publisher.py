@@ -22,6 +22,7 @@ from core.distributions import quantile  # noqa: F401
 from core.gsheets import HEADER_FMT, clean, google_credentials, grid, keyless_available  # noqa: F401
 from markets import NICKNAMES
 from core.tz import et_naive_to_ct  # noqa: E402
+from core.market import bet_verdict, pair_spread  # noqa: E402
 
 
 LOG_TAB, PROP_LOG_TAB, CHECKER_TAB, MODELS_TAB = "Prediction Log", "Prop Log", "Prop Checker", "Stat Models"
@@ -116,12 +117,16 @@ def game_tab(pred, games, inj, edges):
 def edges_tab(edges):
     if edges.empty:
         return pd.DataFrame({"Note": ["No Polymarket data this run"]})
+    edges = edges.assign(spread=pair_spread(edges.market_id, edges.price))
+    edges["bet"] = bet_verdict(edges.model_prob, edges.price, edges.spread)  # the same bet rule as the NBA, NHL and college bots
     e = edges[edges.edge >= 0.01]  # at least 1 point of edge
     e = pd.concat([e[e.type != "Player Prop"].head(60), e[e.type == "Player Prop"].head(30)])
-    e = e.sort_values(["kickoff", "edge"], ascending=[True, False], kind="stable")  # games in kickoff order, biggest edge first
+    # Games in kickoff order; within a kickoff, sides that pass the bet rule first, then biggest edge.
+    e = e.assign(_b=e.bet.eq("Bet")).sort_values(["kickoff", "_b", "edge"], ascending=[True, False, False], kind="stable")
     return pd.DataFrame({
         "Game": e.game, "Kickoff": e.kickoff, "Type": e.type, "Bet": e.side,
         "Fair %": r(100 * e.model_prob), "Price ¢": r(100 * e.price), "Edge (pts)": r(100 * e.edge),
+        "Pays per $1": (1 / e.price).round(2), "Bet?": e.bet,
         "Liquidity $": e.liquidity, "Note": e.note.fillna(""),
         "Prices As Of (UTC)": e.prices_as_of.str[:16].str.replace("T", " "),
     })
