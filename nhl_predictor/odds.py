@@ -49,7 +49,8 @@ def fetch() -> dict | None:
         old = json.load(gzip.open(SNAP, "rt"))
         age_h = (datetime.now(timezone.utc) - datetime.fromisoformat(old["fetched_at"])).total_seconds() / 3600
         left = int(float(old.get("credits_left") or 0))
-        if age_h < EVERY_HOURS:
+        has_lines = any(b.get("markets") for e in old.get("events", []) for b in e.get("bookmakers", []))
+        if age_h < EVERY_HOURS and has_lines:
             print(f"Odds: using the snapshot from {age_h:.1f}h ago (credits left {left})")
             return old
         if left and left < MIN_CREDITS:
@@ -73,6 +74,10 @@ def fetch() -> dict | None:
             continue
         remaining = r.headers.get("x-requests-remaining", remaining)
         out.append(r.json())
+    if not out:
+        # Nothing starts soon (the games list is free); keep the old snapshot so the next run tries again.
+        print(f"Odds: no NHL games in the next {HOURS:.0f}h; nothing downloaded (credits left {remaining})")
+        return old
     snap = {"fetched_at": datetime.now(timezone.utc).isoformat(), "credits_left": remaining, "events": out}
     with gzip.open(SNAP, "wt") as f:
         json.dump(snap, f)
