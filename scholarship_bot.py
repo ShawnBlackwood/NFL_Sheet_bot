@@ -1,21 +1,29 @@
 import os
 import json
 import gspread
-from google.oauth2.service_account import Credentials
 from google import genai
 
 # Setup Google Sheets API Access
 SCOPES = ["https://www.googleapis.com/auth/spreadsheets"]
 
-# Parse the secret JSON and fix escaped newline characters in the RSA key
-raw_creds = os.environ.get("GOOGLE_CREDS_JSON", "{}")
-creds_dict = json.loads(raw_creds)
 
-if "private_key" in creds_dict:
-    # Converts literal '\\n' text strings back to actual multiline PEM format
-    creds_dict["private_key"] = creds_dict["private_key"].replace("\\n", "\n")
+def google_credentials(scopes):
+    """Keyless sign-in (Workload Identity Federation) when the workflow set it up, the same way the sports sheets
+    sign in; otherwise the service-account key in GOOGLE_CREDS_JSON."""
+    if os.environ.get("GOOGLE_APPLICATION_CREDENTIALS"):
+        from google.auth import identity_pool
+        info = json.loads(open(os.environ["GOOGLE_APPLICATION_CREDENTIALS"]).read())
+        return identity_pool.Credentials.from_info(info, scopes=scopes), "keyless (Workload Identity Federation)"
+    from google.oauth2.service_account import Credentials
+    creds_dict = json.loads(os.environ.get("GOOGLE_CREDS_JSON", "") or "{}")
+    if "private_key" in creds_dict:
+        # Converts literal '\\n' text strings back to actual multiline PEM format
+        creds_dict["private_key"] = creds_dict["private_key"].replace("\\n", "\n")
+    return Credentials.from_service_account_info(creds_dict, scopes=scopes), "service-account key (GOOGLE_CREDS_JSON)"
 
-credentials = Credentials.from_service_account_info(creds_dict, scopes=SCOPES)
+
+credentials, how = google_credentials(SCOPES)
+print(f"Sheets: signing in via {how}")
 gc = gspread.authorize(credentials)
 
 # Open your Scholarship Tracking Database by Key
