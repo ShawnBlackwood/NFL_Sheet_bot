@@ -6,6 +6,7 @@ on:
   schedule:
     - cron: '27 12 * * *'        # morning: grade last night, refresh projections
     - cron: '57 20,23 * * *'     # afternoon / evening: fresh lines before tip-off
+    - cron: '27 17,22 * * *'     # pre-puck-drop refreshes: 1 pm ET matinees and the 7 pm ET slate
   workflow_dispatch:
 
 concurrency:

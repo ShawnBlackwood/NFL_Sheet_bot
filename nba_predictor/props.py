@@ -1,4 +1,5 @@
 """Compare the model's projections with live Polymarket NBA player-prop prices (before fees)."""
+import json
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
@@ -48,24 +49,34 @@ def edges(proj: pd.DataFrame, dists: dict, injuries: pd.DataFrame) -> pd.DataFra
     proj = proj.assign(key=proj.player.map(norm_name))
     chances = Chances(proj, dists)
     w = read_weight(MEMORY / "market_weight.json")  # how far the bot's number is moved from the market's (learned)
+    # ESPN's schedule is the tip-off to trust: Polymarket's start time is sometimes a placeholder.
+    sched = {g["game_id"]: g["start_utc"] for g in json.loads((RAW / "upcoming.json").read_text())}
+    now = datetime.now(timezone.utc)
     out = []
     for r in pm.itertuples():
         hit = proj[(proj.key == r.key) & (proj.date == r.date)]
         if hit.empty:
             continue
         p = hit.iloc[0]
+        tip_utc, tip_ct = r.start_utc, r.start_ct
+        espn = sched.get(str(p.game_id))
+        if espn:
+            t = datetime.fromisoformat(espn.replace("Z", "+00:00"))
+            if t <= now:
+                continue  # under way by ESPN's clock
+            tip_utc, tip_ct = t.isoformat(), tip_label(espn)
         disp, use_model = dists[r.stat]
         p_over = chances.over(hit.index[0], r.stat, r.line)
         mid = (r.over_price + 1 - r.under_price) / 2  # the market's own chance of Over (bid/ask midpoint)
         for side, prob, price, mkt in (("Over", p_over, r.over_price, mid), ("Under", 1 - p_over, r.under_price, 1 - mid)):
             adj = float(blend(prob, mkt, w))
-            out.append({"Player": p.player, "Team": p.team, "Opp": p.opp, "Date": r.date, "Tip (CT)": r.start_ct,
+            out.append({"Player": p.player, "Team": p.team, "Opp": p.opp, "Date": r.date, "Tip (CT)": tip_ct,
                         "Stat": STATS[r.stat], "Line": r.line, "Side": side, "Bot Chance %": round(100 * prob, 1),
                         "Adjusted Chance %": round(100 * adj, 1), "Price ¢": round(100 * price, 1),
                         "Edge (pts)": round(100 * (adj - price), 1), "Raw Edge (pts)": round(100 * (prob - price), 1),
                         "Projection": round(float(p[r.stat]), 1), "Source": dists["_methods"][r.stat] if use_model else "recent average",
                         "Liquidity $": r.liquidity, "Spread ¢": round(100 * (r.over_price + r.under_price - 1), 1),
-                        "player_id": p.player_id, "tip_utc": r.start_utc})
+                        "player_id": p.player_id, "tip_utc": tip_utc})
     df = pd.DataFrame(out)
     if df.empty:
         return df

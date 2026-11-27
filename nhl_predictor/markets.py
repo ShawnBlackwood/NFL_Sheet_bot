@@ -24,6 +24,7 @@ def edges(pred: pd.DataFrame) -> pd.DataFrame:
         return pd.DataFrame()
     up = json.loads((RAW / "upcoming.json").read_text())
     names = {g["game_id"]: {v["name"]: k for k, v in g["teams"].items()} for g in up}
+    sched = {g["game_id"]: g.get("start_utc") for g in up}  # the league's schedule time
     pred = pred.assign(game_id=pred.game_id.astype(str))
     by_pair = {(r.date, frozenset(names[r.game_id])): r for r in pred.itertuples() if r.game_id in names}
     rows = []
@@ -35,6 +36,9 @@ def edges(pred: pd.DataFrame) -> pd.DataFrame:
         teams = json.loads(ml["outcomes"]) if isinstance(ml.get("outcomes"), str) else ml["outcomes"]
         start = datetime.fromisoformat(ml["gameStartTime"].replace(" ", "T").replace("+00", "+00:00")).astimezone(ET)
         g = by_pair.get((start.date().isoformat(), frozenset(teams)))
+        if g is not None and sched.get(g.game_id):
+            # Polymarket's start time is sometimes a placeholder; the league's schedule is the puck drop to trust.
+            start = datetime.fromisoformat(sched[g.game_id].replace("Z", "+00:00")).astimezone(ET)
         if g is None or start <= datetime.now(timezone.utc).astimezone(ET):
             continue  # unknown game, or under way: in-play prices are never logged, shown or learned from
         home_name = next(n for n, a in names[g.game_id].items() if a == g.home)
