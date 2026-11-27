@@ -87,14 +87,17 @@ def edges(league, full: pd.DataFrame) -> pd.DataFrame:
                     "_type": typ})
         for typ, lst in per_game.items():
             ok = [r for r in lst if 5 <= r["Price ¢"] <= 95 and r["Liquidity $"] >= MIN_LIQUIDITY]
-            ok.sort(key=lambda r: (not bool(bet_ok(r["Bot Chance %"] / 100, r["Price ¢"] / 100)), -r["Edge (pts)"]))  # bet-rule lines first
+            ok.sort(key=lambda r: (not bool(bet_ok(r["Bot Chance %"] / 100, r["Price ¢"] / 100, 2 * (r["Price ¢"] - r["Market %"]) / 100)),
+                                   -r["Edge (pts)"]))  # bet-rule lines first
             rows += ok if typ == "moneyline" else ok[:KEEP_PER_GAME]
     df = pd.DataFrame(rows)
     if df.empty:
         return df
     df["Note"] = ["Raw gap over 8 points: more often a model miss than an opportunity" if e > 8 else "" for e in df["Raw Edge (pts)"]]
     df.insert(0, "League", LEAGUES[league]["label"])
-    df["Bet?"] = bet_verdict(df["Bot Chance %"] / 100, df["Price ¢"] / 100)
+    df["Spread ¢"] = (2 * (df["Price ¢"] - df["Market %"])).round(1)  # buy price minus sell price (the midpoint is halfway)
+    df["Pays per $1"] = (100 / df["Price ¢"]).round(2)
+    df["Bet?"] = bet_verdict(df["Bot Chance %"] / 100, df["Price ¢"] / 100, df["Spread ¢"] / 100)
     # The buy price can sit well above the midpoint on a thin book: no bet unless the anchored edge at that price is positive.
     df.loc[df["Bet?"].eq("Bet") & (df["Edge (pts)"] <= 0), "Bet?"] = "No: price too far above the market midpoint"
     # In the order the games start (soonest first); within each game time, sides that pass the bet rule first, then best edge.

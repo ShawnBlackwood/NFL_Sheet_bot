@@ -81,24 +81,42 @@ BET_MIN_GAP = float(os.environ.get("BET_MIN_GAP", 0.06))
 BET_MAX_GAP = float(os.environ.get("BET_MAX_GAP", 0.12))
 BET_MIN_PRICE = float(os.environ.get("BET_MIN_PRICE", 0.15))
 BET_MAX_PRICE = float(os.environ.get("BET_MAX_PRICE", 0.75))
+# A price only means something when the book is two-sided: most Polymarket player props are quoted with a buy price far
+# above the sell price (median gap 31 cents on 3,034 graded NBA lines). There the midpoint is a placeholder, not the
+# market's view: on lines with a gap of 10 cents or less the market beat the NBA bot (log loss 0.338 vs 0.354 at 6c,
+# fitted bot weight 0.25), while on all lines the junk midpoints made the bot look far better (0.45 vs 0.59, weight 1.0).
+MAX_BOOK_SPREAD = float(os.environ.get("MAX_BOOK_SPREAD", 0.10))
 BET_RULE_LABEL = (f"Bet rule: gap {100 * BET_MIN_GAP:g}-{100 * BET_MAX_GAP:g} pts, "
                   f"price {100 * BET_MIN_PRICE:g}-{100 * BET_MAX_PRICE:g}c")
 
 
-def bet_ok(p_raw, price):
-    """True where the side passes the bet rule. p_raw: the bot's own chance (before anchoring); price: cost to buy (0-1)."""
+def real_book(spread):
+    """True where the bid/ask gap (buy price of one side + buy price of the other - 1) is small enough to be a real price.
+    Unknown gaps count as real (callers without book data keep the old behaviour)."""
+    s = np.asarray(spread if spread is not None else np.nan, float)
+    return ~(s > MAX_BOOK_SPREAD + 1e-9)
+
+
+def bet_ok(p_raw, price, spread=None):
+    """True where the side passes the bet rule. p_raw: the bot's own chance (before anchoring); price: cost to buy (0-1);
+    spread: the book's bid/ask gap (0-1), when known."""
     p_raw, price = np.asarray(p_raw, float), np.asarray(price, float)
     gap = p_raw - price
-    return (gap >= BET_MIN_GAP - 1e-9) & (gap <= BET_MAX_GAP + 1e-9) & (price >= BET_MIN_PRICE) & (price <= BET_MAX_PRICE)
+    return ((gap >= BET_MIN_GAP - 1e-9) & (gap <= BET_MAX_GAP + 1e-9) & (price >= BET_MIN_PRICE) & (price <= BET_MAX_PRICE)
+            & real_book(spread))
 
 
-def bet_verdict(p_raw, price) -> list:
+def bet_verdict(p_raw, price, spread=None) -> list:
     """'Bet' or the reason a side is not bet, for the sheets' Bet? column."""
     out = []
-    for p, c in zip(np.asarray(p_raw, float), np.asarray(price, float)):
+    p_raw, price = np.asarray(p_raw, float), np.asarray(price, float)
+    spreads = np.broadcast_to(np.asarray(spread if spread is not None else np.nan, float), p_raw.shape)
+    for p, c, s in zip(p_raw, price, spreads):
         gap = p - c
         if not (p == p and c == c):
             out.append("")
+        elif s > MAX_BOOK_SPREAD + 1e-9:
+            out.append(f"No: thin market (buy/sell gap over {100 * MAX_BOOK_SPREAD:g}c)")
         elif c > BET_MAX_PRICE:
             out.append(f"No: heavy favourite (over {100 * BET_MAX_PRICE:g}c)")
         elif c < BET_MIN_PRICE:
@@ -155,3 +173,12 @@ def clv_table(p0, price0, close_fair, result=None, entry_fair=None) -> pd.DataFr
                      "Graded": len(g), "Won %": round(100 * g.y.mean(), 1) if len(g) else np.nan,
                      "ROI at entry price %": round(100 * float(np.mean(np.where(g.y == 1, 1 / g.price0 - 1, -1))), 1) if len(g) else np.nan})
     return pd.DataFrame(rows)
+
+
+def pair_spread(market_id, price) -> pd.Series:
+    """Bid/ask gap of each two-outcome market, from the buy prices of its two sides (rows that share a market id):
+    gap = buy price of side A + buy price of side B - 1. NaN where only one side is listed."""
+    df = pd.DataFrame({"m": pd.Series(market_id).astype(str).values, "p": pd.Series(price, dtype=float).values})
+    g = df.groupby("m").p
+    tot, n = g.transform("sum"), g.transform("size")
+    return pd.Series(np.where(n == 2, tot - 1, np.nan), index=pd.Series(price).index)

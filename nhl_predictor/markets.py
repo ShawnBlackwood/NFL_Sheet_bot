@@ -67,7 +67,9 @@ def edges(pred: pd.DataFrame) -> pd.DataFrame:
     df = df[df["Price ¢"].between(5, 95) & (df["Liquidity $"].fillna(0) >= MIN_LIQUIDITY)]
     df["Note"] = ["Raw gap over 8 points: more often a model miss than an opportunity" if e > MAX_TRUSTED_EDGE else ""
                   for e in df["Raw Edge (pts)"]]
-    df["Bet?"] = bet_verdict(df["Bot Chance %"] / 100, df["Price ¢"] / 100)
+    df["Spread ¢"] = (2 * (df["Price ¢"] - df["Market %"])).round(1)  # buy price minus sell price (the midpoint is halfway)
+    df["Pays per $1"] = (100 / df["Price ¢"]).round(2)
+    df["Bet?"] = bet_verdict(df["Bot Chance %"] / 100, df["Price ¢"] / 100, df["Spread ¢"] / 100)
     # The buy price can sit well above the midpoint on a thin book: no bet unless the anchored edge at that price is positive.
     df.loc[df["Bet?"].eq("Bet") & (df["Edge (pts)"] <= 0), "Bet?"] = "No: price too far above the market midpoint"
     # In the order the games start (soonest first); within each game time, sides that pass the bet rule first, then best edge.

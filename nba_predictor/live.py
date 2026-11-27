@@ -19,7 +19,7 @@ from config import CURRENT_SEASON, MEMORY, OUTPUT, PROCESSED, RAW, SPREADSHEET_I
 from core import gsheets, styling
 import core.feedback as feedback
 import core.slips as core_slips
-from core.market import bet_ok, blend, clv_table, read_weight, weight
+from core.market import MAX_BOOK_SPREAD, bet_ok, blend, clv_table, read_weight, real_book, weight
 from core.tz import et_naive_to_ct
 
 from sim import Chances
@@ -141,19 +141,27 @@ def accuracy_tab(log) -> pd.DataFrame:
     g["market_p"] = (g.over_price + 1 - g.under_price) / 2
     g["lean_right"] = (np.sign(g.p_over - 0.5) == np.sign(g.won - 0.5)).astype(float)
     g["conf"] = np.maximum(g.p_over, 1 - g.p_over)
+    g["real"] = real_book(g.over_price.astype(float) + g.under_price.astype(float) - 1)
     rows = []
     for stat, d in [("All stats", g)] + [(STATS[s], x) for s, x in g.groupby("stat")]:
         c = d[d.conf >= 0.58]
         rows.append({"Stat": stat, "Lines graded": len(d), "Lean Right %": round(100 * d.lean_right.mean(), 1),
                      "Confident Lines (58 and up)": len(c), "Confident Right %": round(100 * c.lean_right.mean(), 1) if len(c) else np.nan,
                      "Bot Brier": round(((d.p_over - d.won) ** 2).mean(), 4),
-                     "Polymarket Brier": round(((d.market_p - d.won) ** 2).mean(), 4)})
+                     "Polymarket Brier": round(((d.market_p - d.won) ** 2).mean(), 4),
+                     # The fair test: only lines with a real two-sided book, where the market's midpoint means something.
+                     "Real-book lines": int(d.real.sum()),
+                     "Bot Brier (real books)": round(((d.p_over - d.won)[d.real] ** 2).mean(), 4) if d.real.any() else np.nan,
+                     "Polymarket Brier (real books)": round(((d.market_p - d.won)[d.real] ** 2).mean(), 4) if d.real.any() else np.nan})
     return pd.DataFrame(rows)
 
 
 def market_inputs(log):
-    """Graded lines with the bot's first chance and the market's no-vig chance of Over when it was first logged."""
+    """Graded lines with the bot's first chance and the market's no-vig chance of Over when it was first logged. Only real
+    two-sided books count: on a thin one (buy/sell gap over MAX_BOOK_SPREAD) the midpoint is a placeholder, and fitting on
+    those once pushed the weight to 1.0 (trust the bot fully) when the real books said 0.25."""
     d = log[log.result.isin(["OVER", "UNDER"]) & log.p_over0.notna() & log.over_price0.notna() & log.under_price0.notna()]
+    d = d[real_book(d.over_price0.astype(float) + d.under_price0.astype(float) - 1)]
     return d.p_over0.astype(float), ((d.over_price0 + 1 - d.under_price0) / 2).astype(float), (d.result == "OVER").astype(float)
 
 
@@ -203,7 +211,7 @@ def score_legs(proj, dists, inbox, tips, injuries, fb=None) -> pd.DataFrame:
         price, pm_bet = np.nan, False
         if pm_row is not None:
             price = pm_row.over_price if pick == "OVER" else pm_row.under_price
-            pm_bet = bool(bet_ok(raw_over if pick == "OVER" else 1 - raw_over, price))  # Polymarket stake only inside the bet rule
+            pm_bet = bool(bet_ok(raw_over if pick == "OVER" else 1 - raw_over, price, pm_row.over_price + pm_row.under_price - 1))  # Polymarket stake only inside the bet rule
         rows.append({"game_id": str(p.game_id), "kickoff": tips.get(str(p.game_id), p.date + " 19:00"),
                      "player_id": p.player_id, "player": p.player, "team": p.team, "opp": p.opp, "stat": stat,
                      "line": float(line), "pick": pick, "p": max(p_over, 1 - p_over), "projection": float(p[stat]),

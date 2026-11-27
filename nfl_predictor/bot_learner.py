@@ -43,7 +43,7 @@ MIN_GAIN = 0.001         # required average improvement in log score per predict
 RETUNE_EVERY = timedelta(days=6)
 PROMOTE_MARGIN = 0.01    # a setting must beat the default's error by at least 1% ...
 PROMOTE_T = 2.0          # ... and the gain must be statistically clear (paired t-stat on held-out games)
-from core.market import DEFAULT_W, blend, clv_table, weight  # noqa: E402
+from core.market import DEFAULT_W, bet_ok, blend, clv_table, pair_spread, weight  # noqa: E402
 
 MAX_TRUSTED_EDGE = 0.15  # bigger gaps vs the market are far more often model error than opportunity
 # Best Bets are stricter. On Week 11 Sunday (367 pre-game prices with 3+ points of edge) the bigger the
@@ -422,7 +422,10 @@ def best_bets(edges: pd.DataFrame, dec: dict) -> pd.DataFrame:
     e["edge"] = e.model_prob - e.price
     # An edge bigger than MAX_TRUSTED_EDGE against a real market is usually a model miss.
     prop_floor = max(dec["min_edge_prop"], PROP_EDGE_FLOOR)
-    ok = (e.edge_raw <= MAX_BET_EDGE) & (e.edge >= 0.01) & (
+    # The shared bet rule (core.market): a 6-12 pt raw gap, a 15-75c price and a real two-sided book. It applies on top
+    # of the NFL bot's own learned thresholds.
+    spread = pair_spread(e.market_id, e.price) if "market_id" in e else None
+    ok = bet_ok(e.model_raw, e.price, spread) & (e.edge_raw <= MAX_BET_EDGE) & (e.edge >= 0.01) & (
         (game & (e.edge_raw >= dec["min_edge_game"]) & (e.liquidity >= POLYMARKET_MIN_LIQUIDITY)) |
         (~game & (e.edge_raw >= prop_floor) & (e.liquidity >= PROP_MIN_LIQUIDITY_BEST)))
     e = e[ok].copy()
