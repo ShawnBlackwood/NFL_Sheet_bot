@@ -67,6 +67,39 @@ def segment_tab(pred, league):
                          "Leader": np.where(d.p_home >= 0.5, d.home, d.away)})
 
 
+RULE_NOTE = ("Nothing passes the bet rule right now (a 6-12 point gap between the bot and the price, a price of 15-75 cents and a real "
+             "two-sided book). Check back after the next run.")
+LEAN_MIN = 0.70  # women's model leans: games where the bot gives one side at least this chance
+
+
+def league_bets_tab(edges, league_label):
+    e = edges[edges.League == league_label] if len(edges) and "League" in edges else pd.DataFrame()
+    return best_bets_tab(e, lambda x: x.Game + " · " + x.Market, 3000, RULE_NOTE)
+
+
+def wcbb_bets_tab(edges, pred):
+    """Women's Polymarket books are usually too thin for the bet rule, so under any rule bets this tab also lists the model's
+    strongest leans (no Polymarket edge claimed): the side the bot gives at least LEAN_MIN to win, with its fair spread and total."""
+    bets = league_bets_tab(edges, "WCBB")
+    bets = bets.assign(Type="Polymarket bet") if "Pick" in bets else pd.DataFrame()
+    d = pred[(pred.segment == "Full Game") & (pred.league == "wcbb")].copy()
+    d["p_fav"] = np.maximum(d.p_home, 1 - d.p_home)
+    d = d[d.p_fav >= LEAN_MIN].sort_values(["start_utc", "p_fav"], ascending=[True, False])
+    if len(d):
+        fav = np.where(d.p_home >= 0.5, d.home, d.away)
+        spread = np.round(np.abs(d.margin) * 2) / 2
+        leans = pd.DataFrame({
+            "Tip (CT)": d.start_utc.map(tip_label).values,
+            "Pick": [f"{a} at {h} · {f} to win (fair spread {f} -{s:g}, fair total {t:g})"
+                     for a, h, f, s, t in zip(d.away, d.home, fav, spread, np.round(d.total * 2) / 2)],
+            "Chance %": (100 * d.p_fav).round(1).values, "Type": "Model lean (no Polymarket price)"})
+        bets = pd.concat([bets, leans], ignore_index=True)
+    if bets.empty:
+        return pd.DataFrame({"Note": [RULE_NOTE + " No women's game has a side the bot gives 70% or more either."]})
+    cols = ["Tip (CT)", "Pick", "Price ¢", "Chance %", "Edge (pts)", "Pays per $1", "Expected Return per $1", "Liquidity $", "Type"]
+    return bets.reindex(columns=cols)
+
+
 def overview_tab(bt):
     c, w = bt[bt.League == "CBB"].set_index("Segment"), bt[bt.League == "WCBB"].set_index("Segment")
     rows = [
@@ -184,11 +217,11 @@ def clv_tab(log) -> pd.DataFrame:
 
 # ------------------------------------------------------------------ sheet
 styling.configure(
-    tab_colors={**{t: styling.rgb(0.16, 0.45, 0.82) for t in ("Best Bets", "CBB Full Game", "WCBB Full Game", "Games vs Polymarket")},
+    tab_colors={**{t: styling.rgb(0.16, 0.45, 0.82) for t in ("CBB Best Bets", "WCBB Best Bets", "CBB Full Game", "WCBB Full Game", "Games vs Polymarket")},
                 **{t: styling.rgb(0.93, 0.55, 0.13) for t in ("CBB Halves", "WCBB Quarters & Halves")},
                 **{t: styling.rgb(0.45, 0.47, 0.52) for t in ("Overview", "Backtest", "Prediction Accuracy", "CLV Report")}},
     frozen_cols={"CBB Full Game": 4, "WCBB Full Game": 4, "CBB Halves": 3, "WCBB Quarters & Halves": 3, "Games vs Polymarket": 3})
-ORDER = ["Overview", "Best Bets", "CBB Full Game", "CBB Halves", "WCBB Full Game", "WCBB Quarters & Halves", "Games vs Polymarket", "Prediction Accuracy",
+ORDER = ["Overview", "CBB Best Bets", "CBB Full Game", "CBB Halves", "WCBB Best Bets", "WCBB Full Game", "WCBB Quarters & Halves", "Games vs Polymarket", "Prediction Accuracy",
          "CLV Report", "Backtest"]
 
 
@@ -214,7 +247,7 @@ def main():
              else pd.DataFrame({"Note": ["No live Polymarket college basketball prices matched an upcoming game right now."]}))
     tabs = {"Overview": overview_tab(bt), "CBB Full Game": game_tab(pred, "cbb"), "CBB Halves": segment_tab(pred, "cbb"),
             "WCBB Full Game": game_tab(pred, "wcbb"), "WCBB Quarters & Halves": segment_tab(pred, "wcbb"),
-            "Best Bets": best_bets_tab(edges_all, lambda e: e.League + ": " + e.Game + " · " + e.Market, 3000, "Nothing passes the bet rule right now (a 6-12 point gap between the bot and the price, a price of 15-75 cents and a real two-sided book). Check back after the next run."),
+            "CBB Best Bets": league_bets_tab(edges_all, "CBB"), "WCBB Best Bets": wcbb_bets_tab(edges_all, pred),
             "Games vs Polymarket": e_tab, "Prediction Accuracy": accuracy_tab(log), "CLV Report": clv_tab(log),
             "Backtest": bt}
     for name, df in tabs.items():
@@ -222,6 +255,9 @@ def main():
     if gsheets.sheets_configured(SPREADSHEET_ID):
         sh = gsheets.open_sheet(SPREADSHEET_ID)
         gsheets.write_tabs(sh, tabs)
+        old = [ws for ws in sh.worksheets() if ws.title == "Best Bets"]  # split into CBB Best Bets and WCBB Best Bets
+        if old:
+            sh.del_worksheet(old[0])
         ids = {ws.title: ws.id for ws in sh.worksheets()}
         sh.batch_update({"requests": [{"updateSheetProperties": {"properties": {"sheetId": ids[n], "index": i}, "fields": "index"}}
                                       for i, n in enumerate(ORDER) if n in ids]})
