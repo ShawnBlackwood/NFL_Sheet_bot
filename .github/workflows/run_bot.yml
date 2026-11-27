@@ -5,6 +5,10 @@ on:
     - cron: '0 8 */3 * *'
   workflow_dispatch:
 
+permissions:
+  contents: read
+  id-token: write   # keyless Google sign-in (Workload Identity Federation), as the sports sheets use
+
 jobs:
   run-finder:
     runs-on: ubuntu-latest
@@ -23,8 +27,16 @@ jobs:
           python -m pip install --upgrade pip
           pip install gspread google-auth google-genai
 
+      - name: Sign in to Google (keyless)
+        if: vars.GCP_WORKLOAD_IDENTITY_PROVIDER != ''
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT || 'nfl-sheets-bot@nfl-predictor-515117.iam.gserviceaccount.com' }}
+
       - name: Execute Scholarship Finder Script
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GOOGLE_CREDS_JSON: ${{ secrets.GOOGLE_CREDS_JSON }}
+          # Only used when keyless sign-in is not set up.
+          GOOGLE_CREDS_JSON: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER == '' && secrets.GOOGLE_CREDS_JSON || '' }}
         run: python scholarship_bot.py
