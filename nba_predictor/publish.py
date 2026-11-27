@@ -62,7 +62,7 @@ def games_tab():
 def overview_tab(bt):
     model_stats = bt[bt.source == "model"]
     rows = [
-        ["Sheet", f"NBA prototype · built {datetime.now().strftime('%Y-%m-%d %H:%M')} · season {CURRENT_SEASON - 1}-{str(CURRENT_SEASON)[2:]}"],
+        ["Sheet", f"NBA prototype · built {datetime.now(ET):%Y-%m-%d %H:%M} ET · season {CURRENT_SEASON - 1}-{str(CURRENT_SEASON)[2:]}"],
         ["What it is", "A first NBA version of the NFL bots: it collects every finished game (ESPN box scores, 3 seasons), builds "
                        "each player's point-in-time form, rest and game context, projects the next few days of games, and "
                        "compares the projections with live Polymarket player-prop prices."],

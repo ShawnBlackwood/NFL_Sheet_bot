@@ -48,6 +48,12 @@ def edges(league, full: pd.DataFrame) -> pd.DataFrame:
         if best is None or max(best[0], best[1]) < 0.9:
             continue
         g = best[2]
+        # Polymarket sometimes lists a placeholder start (often midnight ET); ESPN's schedule is the tip time to trust.
+        espn = pd.to_datetime(getattr(g, "start_utc", None), utc=True, errors="coerce")
+        if not pd.isna(espn):
+            start = espn.to_pydatetime()
+            if start <= now:
+                continue  # under way by ESPN's clock
         first_is_home = best[0] >= best[1]
         # margin and win chance for the first-listed team
         m_first = g.margin if first_is_home else -g.margin

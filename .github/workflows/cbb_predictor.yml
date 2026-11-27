@@ -5,7 +5,8 @@ name: College Basketball Predictor
 on:
   schedule:
     - cron: '31 13 * * *'        # morning: grade last night, refresh projections
-    - cron: '41 19,22 * * *'     # afternoon / evening: fresh lines before tip-off
+    - cron: '41 15,17,19,21,23 * * *'  # every two hours through the day: fresh lines, and games that have tipped drop off
+    - cron: '41 1,3 * * *'       # late games (8-10 PM ET tips)
   workflow_dispatch:
 
 concurrency:
