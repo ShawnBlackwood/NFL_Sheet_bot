@@ -1,8 +1,9 @@
 name: Autonomous Scholarship Finder
 
+# Turned off at the owner's request (its Google Sheet no longer exists). It only runs when started by hand;
+# to turn it back on, point SPREADSHEET_ID in scholarship_bot.py at a sheet shared with the bot account and
+# restore the schedule:  - cron: '0 8 */3 * *'
 on:
-  schedule:
-    - cron: '0 8 */3 * *'
   workflow_dispatch:
 
 permissions:
