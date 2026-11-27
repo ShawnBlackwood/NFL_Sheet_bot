@@ -17,19 +17,44 @@ from core.polymarket import norm_name
 BASE = "https://api.the-odds-api.com/v4/sports/icehockey_nhl"
 MARKETS = {"player_shots_on_goal": "sog", "player_points": "pts", "player_goals": "goals", "player_assists": "ast",
            "player_total_saves": "saves", "player_blocked_shots": "blk"}
-REGIONS = os.environ.get("ODDS_REGIONS", "us,us_dfs")
-HOURS = float(os.environ.get("ODDS_HOURS", 30))
+# The free plan has 500 credits a month and one slate costs about 50 credits per region, so by default only the pick'em
+# region (PrizePicks, Underdog) is fetched, at most once a day, for games in the next ODDS_HOURS hours; the snapshot is
+# reused in between (started games are dropped). ODDS_REGIONS=us,us_dfs adds the sportsbooks on a paid plan.
+REGIONS = os.environ.get("ODDS_REGIONS", "us_dfs")
+HOURS = float(os.environ.get("ODDS_HOURS", 14))
+EVERY_HOURS = float(os.environ.get("ODDS_EVERY_HOURS", 20))
+MIN_CREDITS = int(os.environ.get("ODDS_MIN_CREDITS", 25))
 DFS = {"prizepicks": "PrizePicks", "underdog": "Underdog"}
 SNAP = RAW / "odds_props.json.gz"
-STALE_HOURS = 3
+STALE_HOURS = 30
 
 
 def configured() -> bool:
     return bool(os.environ.get("ODDS_API_KEY"))
 
 
-def fetch() -> dict:
-    """Download the next day's NHL player props for every listed book; saves a snapshot and returns it."""
+def american(x) -> str:
+    """An American price as '+120' / '-110' (the API can send floats); '' when missing."""
+    try:
+        return f"{int(round(float(x))):+d}"
+    except (TypeError, ValueError):
+        return ""
+
+
+def fetch() -> dict | None:
+    """Download the next games' NHL player props; saves a snapshot and returns it. Skipped (returns the saved snapshot)
+    when the last download is under EVERY_HOURS old or the credits left are below MIN_CREDITS."""
+    old = None
+    if SNAP.exists():
+        old = json.load(gzip.open(SNAP, "rt"))
+        age_h = (datetime.now(timezone.utc) - datetime.fromisoformat(old["fetched_at"])).total_seconds() / 3600
+        left = int(float(old.get("credits_left") or 0))
+        if age_h < EVERY_HOURS:
+            print(f"Odds: using the snapshot from {age_h:.1f}h ago (credits left {left})")
+            return old
+        if left and left < MIN_CREDITS:
+            print(f"Odds: only {left} credits left this month; keeping the old snapshot")
+            return old
     key = os.environ["ODDS_API_KEY"]
     s = requests.Session()
     events = s.get(f"{BASE}/events", params={"apiKey": key}, timeout=60)
@@ -80,7 +105,10 @@ def long_lines(snap, proj) -> pd.DataFrame:
     proj = proj.assign(key=proj["name"].map(name_key))
     up = json.loads((RAW / "upcoming.json").read_text())
     rows = []
+    now = datetime.now(timezone.utc)
     for ev in snap["events"]:
+        if datetime.fromisoformat(ev["commence_time"].replace("Z", "+00:00")) <= now:
+            continue  # a reused snapshot can hold games that have started
         # The game: both teams' short names ("Oilers") end the full names the book uses ("Edmonton Oilers").
         game = next((g for g in up if all(ev["home_team"].endswith(v["name"]) or ev["away_team"].endswith(v["name"])
                                           for v in g["teams"].values())), None)
@@ -126,7 +154,7 @@ def book_lines_tab(snap, proj, chances) -> pd.DataFrame:
                         "Line": r.Line, "Over Price": "", "Under Price": "", "Bot Over %": round(100 * p_over, 1), "Best Side": side,
                         "Bot Chance %": round(100 * p, 1), "Edge (pts)": round(100 * (p - 0.542), 1),
                         "Note": "pick'em, anchored to an even line: edge vs the 54.2% per-leg break-even of a 6-pick Flex"})
-        elif r.over is not None and r.under is not None:
+        elif pd.notna(r.over) and pd.notna(r.under):
             po, pu = american_prob(r.over), american_prob(r.under)
             fair_o = po / (po + pu)
             raw_over = p_over
@@ -134,9 +162,9 @@ def book_lines_tab(snap, proj, chances) -> pd.DataFrame:
             side, p, fair = ("Over", p_over, fair_o) if p_over - fair_o >= (1 - p_over) - (1 - fair_o) else ("Under", 1 - p_over, 1 - fair_o)
             price = r.over if side == "Over" else r.under
             out.append({"_tip": r.tip, "Player": r.Player, "Team": r.Team, "Opp": r.Opp, "Date": r.Date, "Stat": STATS[r.stat], "Book": r.Book,
-                        "Line": r.Line, "Over Price": f"{r.over:+d}", "Under Price": f"{r.under:+d}", "Bot Over %": round(100 * raw_over, 1),
+                        "Line": r.Line, "Over Price": american(r.over), "Under Price": american(r.under), "Bot Over %": round(100 * raw_over, 1),
                         "Best Side": side, "Bot Chance %": round(100 * p, 1), "Edge (pts)": round(100 * (p - fair), 1),
-                        "Note": f"anchored to the book's no-vig price; edge vs that price ({price:+d} quoted)"})
+                        "Note": f"anchored to the book's no-vig price; edge vs that price ({american(price)} quoted)"})
     df = pd.DataFrame(out)
     if df.empty:
         return pd.DataFrame({"Note": ["Books are posting lines, but none with both prices matched yet."]})
