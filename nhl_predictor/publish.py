@@ -10,6 +10,7 @@ import pandas as pd
 import games
 import markets
 import model
+from core.tz import CT, tip_label
 import odds
 from config import GOALIE_STATS, OUTPUT, PROCESSED, RAW, STATS
 from sim import Chances
@@ -26,7 +27,7 @@ def overview_tab(bt, mc, team):
     t = team.iloc[0]
     used = bt[bt.source == "model"]
     rows = [
-        ["Sheet", f"NHL · built {datetime.now(ET):%Y-%m-%d %H:%M} ET · regular season, all 32 teams"],
+        ["Sheet", f"NHL · built {datetime.now(CT):%Y-%m-%d %H:%M} CT · regular season, all 32 teams"],
         ["What it is", "A third sport on the same engine as the NFL and NBA sheets: every finished game's box score from the league's "
                        "public API (3 seasons), point-in-time form and rest for every player and team, projections for the next "
                        "3 days, a team model that prices Polymarket moneylines and totals, and the simulated slip accounts."],
@@ -81,7 +82,7 @@ def game_predictions_tab(pred):
         return pd.DataFrame({"Note": ["No upcoming games in the next few days."]})
     tip = {g["game_id"]: g["start_utc"] for g in json.loads((RAW / "upcoming.json").read_text())}
     p = pred.assign(_tip=pred.game_id.astype(str).map(tip), _label=pred.game_id.astype(str).map(upcoming_tips())).sort_values(["_tip", "game_id"])
-    return pd.DataFrame({"Date": p.date, "Tip-off (ET)": p._label.str[11:], "Away": p.away, "Home": p.home, "Home Win %": (100 * p.p_home).round(1),
+    return pd.DataFrame({"Date": p.date, "Tip-off (CT)": [tip_label(t) for t in p._tip], "Away": p.away, "Home": p.home, "Home Win %": (100 * p.p_home).round(1),
                          "Away Win %": (100 * (1 - p.p_home)).round(1), "Exp Goals Home": p.lam_home.round(2),
                          "Exp Goals Away": p.lam_away.round(2), "Exp Total": p.exp_total.round(2),
                          "Home B2B": p.b2b_h.map({1.0: "Yes", 0.0: ""}).fillna(""), "Away B2B": p.b2b_a.map({1.0: "Yes", 0.0: ""}).fillna("")})
@@ -93,8 +94,7 @@ def projections_tab(proj, dists):
             "Pos": proj.pos, "TOI (recent)": proj.form_toi.round(1), "Rest": np.where(proj.b2b == 1, "Back-to-back", "")}
     out = pd.DataFrame(cols)
     tip = proj.game_id.astype(str).map({g["game_id"]: g["start_utc"] for g in json.loads((RAW / "upcoming.json").read_text())})
-    out.insert(4, "Tip (ET)", [datetime.fromisoformat(t.replace("Z", "+00:00")).astimezone(ET).strftime("%a %-I:%M %p") if isinstance(t, str) else ""
-                               for t in tip])
+    out.insert(4, "Tip (CT)", [tip_label(t) for t in tip])
     out["_tip"] = tip.fillna("").values
     for stat, label in STATS.items():
         mu = proj[stat]

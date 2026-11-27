@@ -21,6 +21,8 @@ from config import (CURRENT_SEASON, GOOGLE_CREDS_JSON, MEMORY, OUTPUT, POLYMARKE
 from core.distributions import quantile  # noqa: F401
 from core.gsheets import HEADER_FMT, clean, google_credentials, grid, keyless_available  # noqa: F401
 from markets import NICKNAMES
+from core.tz import et_naive_to_ct  # noqa: E402
+
 
 LOG_TAB, PROP_LOG_TAB, CHECKER_TAB, MODELS_TAB = "Prediction Log", "Prop Log", "Prop Checker", "Stat Models"
 PROJ_TAB = "Player Projections"
@@ -237,7 +239,7 @@ def suggested_picks_tab():
     # In the order the games kick off, strongest lean first within each kickoff.
     s = s[s.result.isin(["pending", "HIT", "MISS", "PUSH", "VOID"])].sort_values(["kickoff", "lean_pct"], ascending=[True, False])
     return pd.DataFrame({
-        "Player": s.player, "Team": s.team, "Opp": s.opp, "Kickoff": s.kickoff.astype(str).str[:16], "Stat": s.stat,
+        "Player": s.player, "Team": s.team, "Opp": s.opp, "Kickoff (CT)": et_naive_to_ct(s.kickoff).values, "Stat": s.stat,
         "Pick": s.pick, "Line": s.line, "Lean %": s.lean_pct, "Projection": s.projection, "Line Source": s.line_source,
         "Market Over %": s.market_over_pct, "Note": s.note.fillna(""), "First Suggested (UTC)": s.first_suggested,
         "Result": s.result, "Actual": s.actual,

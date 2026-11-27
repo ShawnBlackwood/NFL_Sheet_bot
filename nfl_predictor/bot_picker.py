@@ -29,6 +29,7 @@ import pandas as pd
 from config import CURRENT_SEASON, MEMORY, OUTPUT, PRIZEPICKS_BREAKEVEN, PROCESSED, STAT_COLUMNS
 import core.feedback as feedback  # noqa: E402
 import core.slips as core_slips  # noqa: E402
+from core.tz import et_naive_to_ct  # noqa: E402
 from core.slips import (INBOX_COLS, LEDGER_COLS, PLATFORMS, account_tab, balance, build_slips, ensure_columns,  # noqa: F401
                         load_csv, place_proposals, refresh_proposals, settle as settle_slips, slips_tab,
                         write_picker_tabs)
@@ -168,7 +169,7 @@ def legs_tab(legs) -> pd.DataFrame:
         "Player": l.player, "Team": l.team, "Opp": l.opp, "Stat": l.stat, "Line": l.line, "Pick": l.pick,
         "Chance %": (100 * l.p).round(1), "Projection": l.projection.round(1), "Line Source": l.source,
         "Polymarket Line": l.pm_line, "Polymarket Price ¢": (100 * l.pm_price).round(1),
-        "Kickoff (ET)": l.kickoff.astype(str).str[:16],
+        "Kickoff (CT)": et_naive_to_ct(l.kickoff).values,
         "Clears Flex Break-even": np.where(l.p >= PRIZEPICKS_BREAKEVEN["6-pick Flex"], "YES", "no"),
     })
 

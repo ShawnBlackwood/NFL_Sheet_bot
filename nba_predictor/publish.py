@@ -14,6 +14,8 @@ from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.properties import PageSetupProperties
 
 import model
+from core.tz import CT, tip_label
+
 import props
 from config import CURRENT_SEASON, OUTPUT, PROCESSED, RAW
 
@@ -41,8 +43,7 @@ def projections_tab(proj, injuries):
         "Pts+Rebs": d.pr.round(1), "Pts+Asts": d.pa.round(1), "Rebs+Asts": d.ra.round(1),
     })
     tip = {g["game_id"]: g["start_utc"] for g in json.loads((RAW / "upcoming.json").read_text())}
-    out["Tip (ET)"] = [datetime.fromisoformat(tip[str(g)].replace("Z", "+00:00")).astimezone(ET).strftime("%a %-I:%M %p") if str(g) in tip else ""
-                       for g in d.game_id]
+    out["Tip (CT)"] = [tip_label(tip.get(str(g))) for g in d.game_id]
     out["_tip"] = [tip.get(str(g), "") for g in d.game_id]
     out = out.sort_values(["_tip", "Team", "Min (recent)"], ascending=[True, True, False]).drop(columns="_tip")  # games in start order
     return out.reset_index(drop=True)
@@ -62,7 +63,7 @@ def games_tab():
 def overview_tab(bt):
     model_stats = bt[bt.source == "model"]
     rows = [
-        ["Sheet", f"NBA prototype · built {datetime.now(ET):%Y-%m-%d %H:%M} ET · season {CURRENT_SEASON - 1}-{str(CURRENT_SEASON)[2:]}"],
+        ["Sheet", f"NBA prototype · built {datetime.now(CT):%Y-%m-%d %H:%M} CT · season {CURRENT_SEASON - 1}-{str(CURRENT_SEASON)[2:]}"],
         ["What it is", "A first NBA version of the NFL bots: it collects every finished game (ESPN box scores, 3 seasons), builds "
                        "each player's point-in-time form, rest and game context, projects the next few days of games, and "
                        "compares the projections with live Polymarket player-prop prices."],

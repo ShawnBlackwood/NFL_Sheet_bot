@@ -8,6 +8,8 @@ import pandas as pd
 from config import MEMORY, RAW
 from core.market import bet_verdict, blend, read_weight
 from core.polymarket import load_snapshot
+from core.tz import CT
+
 from games import total_over
 
 ET = ZoneInfo("America/New_York")
@@ -54,7 +56,7 @@ def edges(pred: pd.DataFrame) -> pd.DataFrame:
                 sides = [(f"Total {line:g}: Over", po, float(ask), mid), (f"Total {line:g}: Under", 1 - po, float(1 - bid), 1 - mid)]
             for label, prob, price, mkt in sides:
                 adj = float(blend(prob, mkt, w))
-                rows.append({"Game": f"{g.away} @ {g.home}", "Tip (ET)": start.strftime("%a %-I:%M %p"), "Market": label,
+                rows.append({"Game": f"{g.away} @ {g.home}", "Tip (CT)": start.astimezone(CT).strftime("%a %-I:%M %p"), "Market": label,
                              "Bot Chance %": round(100 * prob, 1), "Adjusted Chance %": round(100 * adj, 1),
                              "Price ¢": round(100 * price, 1), "Edge (pts)": round(100 * (adj - price), 1),
                              "Raw Edge (pts)": round(100 * (prob - price), 1), "Liquidity $": round(liq) if liq else None,

@@ -18,6 +18,7 @@ from core import gsheets, styling
 import core.feedback as feedback
 import core.slips as core_slips
 from core.market import blend, clv_table, read_weight, weight
+from core.tz import et_naive_to_ct
 from core.polymarket import norm_name
 from core.slips import (INBOX_COLS, LEDGER_COLS, PLATFORMS, account_tab, balance, build_slips, ensure_columns, load_csv,
                         place_proposals, refresh_proposals, settle as settle_slips, slips_tab, write_picker_tabs)
@@ -231,7 +232,7 @@ def legs_tab(legs) -> pd.DataFrame:
     l = legs.sort_values(["kickoff", "p"], ascending=[True, False])  # in the order the games start
     return pd.DataFrame({"Player": l.player, "Team": l.team, "Opp": l.opp, "Stat": l.stat.map(STATS), "Line": l.line, "Pick": l.pick,
                          "Chance %": (100 * l.p).round(1), "Projection": l.projection.round(2), "Line Source": l.source,
-                         "Puck drop (ET)": l.kickoff.astype(str).str[:16]})
+                         "Puck drop (CT)": et_naive_to_ct(l.kickoff).values})
 
 
 def build_feedback(log, slips) -> dict:
