@@ -510,7 +510,7 @@
       "shift_eff": -0.029897852351916086,
       "spread_eff": 0.9726671190668756,
       "validation_weeks": 8,
-      "validation_gain": 0.0018626118113970877,
+      "validation_gain": 0.0018626118113970903,
       "active": false
     },
     "QB|Pass Yards": {
@@ -563,7 +563,7 @@
       "shift_eff": 0.03646043518468425,
       "spread_eff": 0.9829288775296304,
       "validation_weeks": 8,
-      "validation_gain": 0.0007142721301685906,
+      "validation_gain": 0.0007142721301685907,
       "active": false
     },
     "RB|Receiving Yards": {
@@ -596,7 +596,7 @@
       "shift_eff": 0.018196451251364505,
       "spread_eff": 1.0172683423149442,
       "validation_weeks": 8,
-      "validation_gain": 0.0011151888811684453,
+      "validation_gain": 0.0011151888811684455,
       "active": true
     },
     "RB|Rush Yards": {
@@ -607,7 +607,7 @@
       "shift_eff": 0.04447126167379217,
       "spread_eff": 1.0111647344090533,
       "validation_weeks": 8,
-      "validation_gain": 0.0013576529633601187,
+      "validation_gain": 0.001357652963360119,
       "active": false
     },
     "RB|Rush+Rec TDs": {
@@ -627,7 +627,7 @@
       "shift_eff": 0.051976594358005064,
       "spread_eff": 1.0132144100193508,
       "validation_weeks": 8,
-      "validation_gain": 0.003235223620463061,
+      "validation_gain": 0.0032352236204630604,
       "active": false
     },
     "WR/TE|Fantasy Score": {
@@ -660,7 +660,7 @@
       "shift_eff": 0.0017475870505510762,
       "spread_eff": 0.9871094543289302,
       "validation_weeks": 8,
-      "validation_gain": -0.0005296476875581413,
+      "validation_gain": -0.0005296476875581416,
       "active": false
     },
     "WR/TE|Rush+Rec TDs": {
@@ -691,7 +691,7 @@
       "shift_eff": -0.04992243942940083,
       "spread_eff": 0.9615408461679134,
       "validation_weeks": 8,
-      "validation_gain": -0.0034753570391654193,
+      "validation_gain": -0.0034753570391654197,
       "active": false
     }
   },
@@ -717,7 +717,7 @@
       }
     ],
     "last_update": "2026-11-24T18:17:03.632551+00:00",
-    "market_weight": 0.5388184867685427
+    "market_weight": 0.5390610756608935
   },
   "last_retune": "2026-11-24T21:24:48.891336+00:00",
   "model_changes": [
