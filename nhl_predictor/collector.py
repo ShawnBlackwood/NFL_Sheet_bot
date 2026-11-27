@@ -121,6 +121,31 @@ def collect_polymarket():
     print(f"Collector: {len(events)} open Polymarket NHL events")
 
 
+INJURIES_URL = "https://site.api.espn.com/apis/site/v2/sports/hockey/nhl/injuries"
+
+
+def injury_key(name: str) -> str:
+    """'Leo Carlsson' and 'L. Carlsson' both become 'l carlsson' (the NHL feed gives first initials)."""
+    import unicodedata
+    n = unicodedata.normalize("NFKD", str(name)).encode("ascii", "ignore").decode().lower().replace(".", " ").split()
+    return f"{n[0][0]} {n[-1]}" if len(n) >= 2 else " ".join(n)
+
+
+def collect_injuries():
+    """ESPN's NHL injury report: who is out, on injured reserve, suspended or day-to-day."""
+    try:
+        d = get(INJURIES_URL)
+        rows = [{"name": i["athlete"]["displayName"], "key": injury_key(i["athlete"]["displayName"]), "team": t.get("displayName", ""),
+                 "status": i.get("status", ""), "comment": i.get("shortComment", ""), "date": i.get("date", "")}
+                for t in (d or {}).get("injuries", []) for i in t.get("injuries", [])]
+    except Exception as e:  # noqa: BLE001 - the injury report is optional; projections still run without it
+        print(f"Collector: injury report not available ({e})")
+        return
+    (RAW / "injuries.json").write_text(json.dumps(rows))
+    print(f"Collector: {len(rows)} players on the NHL injury report")
+
+
 if __name__ == "__main__":
     collect_games()
     collect_polymarket()
+    collect_injuries()

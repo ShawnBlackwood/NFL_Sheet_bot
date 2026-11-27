@@ -26,6 +26,7 @@ if __name__ == "__main__":
     warnings.filterwarnings("ignore")
     collector.collect_games()
     collector.collect_polymarket()
+    collector.collect_injuries()
     compiler.build()
     if odds.configured():
         odds.fetch()

@@ -92,7 +92,8 @@ def game_predictions_tab(pred):
 def projections_tab(proj, dists):
     ch = Chances(proj, dists)
     cols = {"Player": proj.name, "Team": proj.team, "Opp": proj.opp, "Date": proj.date, "Home": proj.home.map({1: "Home", 0: "Away"}),
-            "Pos": proj.pos, "TOI (recent)": proj.form_toi.round(1), "Rest": np.where(proj.b2b == 1, "Back-to-back", "")}
+            "Pos": proj.pos, "TOI (recent)": proj.form_toi.round(1), "Rest": np.where(proj.b2b == 1, "Back-to-back", ""),
+            "Injury": proj.injury if "injury" in proj else ""}
     out = pd.DataFrame(cols)
     tip = proj.game_id.astype(str).map({g["game_id"]: g["start_utc"] for g in json.loads((RAW / "upcoming.json").read_text())})
     out.insert(4, "Tip (CT)", [tip_label(t) for t in tip])
@@ -134,13 +135,31 @@ def ladders_tab(proj, dists):
                      ignore_index=True).drop(columns="_tip").dropna(axis=1, how="all")  # games in start order
 
 
+OUT_STATUSES = {"Out", "Injured Reserve", "Suspension", "Suspended"}
+
+
+def apply_injuries(proj: pd.DataFrame) -> pd.DataFrame:
+    """Drop skaters and goalies the injury report rules out; flag day-to-day ones in an 'injury' column."""
+    path = RAW / "injuries.json"
+    proj = proj.assign(injury="")
+    if not path.exists() or proj.empty:
+        return proj
+    from collector import injury_key
+    rep = {r["key"]: r["status"] for r in json.loads(path.read_text())}
+    status = proj.name.map(lambda n: rep.get(injury_key(n), ""))
+    out = status.isin(OUT_STATUSES)
+    if out.any():
+        print(f"Injuries: {int(out.sum())} projected players ruled out, {int((status == 'Day-To-Day').sum())} day-to-day")
+    return proj[~out].assign(injury=status[~out].values)
+
+
 def build_tabs():
     p = model.load()
     bt = pd.read_csv(PROCESSED / "backtest.csv")
     mc = pd.read_csv(PROCESSED / "mc_backtest.csv")
     team = pd.read_csv(PROCESSED / "team_backtest.csv")
     dists = pickle.load(open(PROCESSED / "dists.pkl", "rb"))
-    proj_all = model.project(p, dists)
+    proj_all = apply_injuries(model.project(p, dists))
     cutoff = (datetime.now(ET) + timedelta(days=HORIZON_DAYS)).date().isoformat()
     proj = proj_all[proj_all.date <= cutoff]
     tg = pd.read_csv(PROCESSED / "team_games.csv")

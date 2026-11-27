@@ -17,7 +17,7 @@ import markets
 import model
 from config import HORIZON_DAYS, LEAGUES, MEMORY, OUTPUT, PROCESSED, SPREADSHEET_ID
 from core import gsheets, styling
-from core.market import best_bets_tab, clv_table, weight
+from core.market import best_bets_tab, clv_table, load_rule, tune_rule, weight
 from markets import ET
 from core.tz import CT
 
@@ -177,6 +177,7 @@ def clv_tab(log) -> pd.DataFrame:
     entry = np.where(take_home, d.market_home0, 1 - d.market_home0)
     close = np.where(take_home, d.market_home, 1 - d.market_home)
     won = np.where(d.act_margin.notna(), np.where(take_home, d.act_margin > 0, d.act_margin < 0), np.nan)
+    tune_rule(MEMORY / "bet_rule.json", p0, entry, won)  # weekly; the log keeps midpoints, so those stand in for prices
     t = clv_table(p0, entry, close, won, entry)
     return t if len(t) else pd.DataFrame({"Note": ["Not enough priced games yet."]})
 
@@ -193,6 +194,7 @@ ORDER = ["Overview", "Best Bets", "CBB Full Game", "CBB Halves", "WCBB Full Game
 
 def main():
     stamp = now_utc().strftime("%Y-%m-%d %H:%M")
+    load_rule(MEMORY / "bet_rule.json")  # the bet rule this bot tuned for itself, if it has earned one
     bt = pd.read_csv(PROCESSED / "backtest.csv")
     frames, edge_frames = [], []
     cutoff = (datetime.now(ET) + pd.Timedelta(days=HORIZON_DAYS)).date().isoformat()

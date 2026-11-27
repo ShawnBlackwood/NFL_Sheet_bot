@@ -19,7 +19,7 @@ from config import CURRENT_SEASON, MEMORY, OUTPUT, PROCESSED, RAW, SPREADSHEET_I
 from core import gsheets, styling
 import core.feedback as feedback
 import core.slips as core_slips
-from core.market import MAX_BOOK_SPREAD, bet_ok, blend, clv_table, read_weight, real_book, weight
+from core.market import MAX_BOOK_SPREAD, bet_ok, blend, clv_table, load_rule, read_weight, real_book, tune_rule, weight
 from core.tz import et_naive_to_ct
 
 from sim import Chances
@@ -340,8 +340,14 @@ def publish_sheet(analysis, picker_tabs):
 
 def main():
     stamp = now_utc().strftime("%Y-%m-%d %H:%M")
+    load_rule(MEMORY / "bet_rule.json")  # the bet rule this bot tuned for itself, if it has earned one
     analysis, proj, dists, injuries = publish.build_tabs()
     log = grade(log_predictions(proj, dists, stamp))
+    g = log[log.result.isin(["OVER", "UNDER"]) & log.p_over0.notna() & log.over_price0.notna() & log.under_price0.notna()]
+    o, u = g.over_price0.astype(float), g.under_price0.astype(float)
+    take = (g.p_over0 - o) >= ((1 - g.p_over0) - u)
+    tune_rule(MEMORY / "bet_rule.json", np.where(take, g.p_over0, 1 - g.p_over0), np.where(take, o, u),
+              np.where(take, g.result == "OVER", g.result == "UNDER").astype(float), (o + u - 1).values)
     log.to_csv(LOG_FILE, index=False, compression="gzip")
     pm, pk, y = market_inputs(log)
     w = weight(MEMORY / "market_weight.json", pm, pk, y)  # how far to trust the bot against the market (fitted, cautious)
