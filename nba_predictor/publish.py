@@ -14,6 +14,7 @@ from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.properties import PageSetupProperties
 
 import model
+from core.market import best_bets_tab
 from core.tz import CT, tip_label
 
 import props
@@ -167,7 +168,9 @@ def build_tabs():
     proj.to_csv(OUTPUT / "projections.csv", index=False)
     injuries = pd.DataFrame(json.loads((RAW / "injuries.json").read_text()))
     edges = props.edges(proj, dists, injuries)
-    tabs = {"Overview": overview_tab(bt), "Props vs Polymarket": edges.drop(columns="tip_utc") if len(edges) else edges,
+    best = best_bets_tab(edges, lambda e: e.Player + " " + e.Stat + " " + e.Side + " " + e.Line.map("{:g}".format)
+                         + " (" + e.Team + " v " + e.Opp + ")", 500, "Nothing passes the bet rule right now (a 6-12 point gap between the bot and the price, a price of 15-75 cents and a real two-sided book). Check back after the next run.")
+    tabs = {"Overview": overview_tab(bt), "Best Bets": best, "Props vs Polymarket": edges.drop(columns="tip_utc") if len(edges) else edges,
             "Likely Overs": props.likely_overs(edges),
             "Player Projections": projections_tab(proj, injuries), "Games": games_tab(), "Backtest": backtest_tab(bt),
             "Model Comparison": models_tab(bt, mc)}

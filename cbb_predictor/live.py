@@ -17,7 +17,7 @@ import markets
 import model
 from config import HORIZON_DAYS, LEAGUES, MEMORY, OUTPUT, PROCESSED, SPREADSHEET_ID
 from core import gsheets, styling
-from core.market import clv_table, weight
+from core.market import best_bets_tab, clv_table, weight
 from markets import ET
 from core.tz import CT
 
@@ -183,11 +183,11 @@ def clv_tab(log) -> pd.DataFrame:
 
 # ------------------------------------------------------------------ sheet
 styling.configure(
-    tab_colors={**{t: styling.rgb(0.16, 0.45, 0.82) for t in ("CBB Full Game", "WCBB Full Game", "Games vs Polymarket")},
+    tab_colors={**{t: styling.rgb(0.16, 0.45, 0.82) for t in ("Best Bets", "CBB Full Game", "WCBB Full Game", "Games vs Polymarket")},
                 **{t: styling.rgb(0.93, 0.55, 0.13) for t in ("CBB Halves", "WCBB Quarters & Halves")},
                 **{t: styling.rgb(0.45, 0.47, 0.52) for t in ("Overview", "Backtest", "Prediction Accuracy", "CLV Report")}},
     frozen_cols={"CBB Full Game": 4, "WCBB Full Game": 4, "CBB Halves": 3, "WCBB Quarters & Halves": 3, "Games vs Polymarket": 3})
-ORDER = ["Overview", "CBB Full Game", "CBB Halves", "WCBB Full Game", "WCBB Quarters & Halves", "Games vs Polymarket", "Prediction Accuracy",
+ORDER = ["Overview", "Best Bets", "CBB Full Game", "CBB Halves", "WCBB Full Game", "WCBB Quarters & Halves", "Games vs Polymarket", "Prediction Accuracy",
          "CLV Report", "Backtest"]
 
 
@@ -212,6 +212,7 @@ def main():
              else pd.DataFrame({"Note": ["No live Polymarket college basketball prices matched an upcoming game right now."]}))
     tabs = {"Overview": overview_tab(bt), "CBB Full Game": game_tab(pred, "cbb"), "CBB Halves": segment_tab(pred, "cbb"),
             "WCBB Full Game": game_tab(pred, "wcbb"), "WCBB Quarters & Halves": segment_tab(pred, "wcbb"),
+            "Best Bets": best_bets_tab(edges_all, lambda e: e.League + ": " + e.Game + " · " + e.Market, 3000, "Nothing passes the bet rule right now (a 6-12 point gap between the bot and the price, a price of 15-75 cents and a real two-sided book). Check back after the next run."),
             "Games vs Polymarket": e_tab, "Prediction Accuracy": accuracy_tab(log), "CLV Report": clv_tab(log),
             "Backtest": bt}
     for name, df in tabs.items():

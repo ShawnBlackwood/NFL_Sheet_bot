@@ -182,3 +182,21 @@ def pair_spread(market_id, price) -> pd.Series:
     g = df.groupby("m").p
     tot, n = g.transform("sum"), g.transform("size")
     return pd.Series(np.where(n == 2, tot - 1, np.nan), index=pd.Series(price).index)
+
+
+def best_bets_tab(edges: pd.DataFrame, pick, min_liquidity: float, empty_note: str) -> pd.DataFrame:
+    """A sheet's Best Bets tab: only the sides that pass the bet rule, with enough liquidity, in start-time order.
+    pick(edges) -> the text of each pick. Needs Tip (CT), tip_utc, Price ¢, Adjusted Chance %, Edge (pts), Pays per $1,
+    Liquidity $ and Bet? columns."""
+    if edges is None or edges.empty or "Bet?" not in edges:
+        return pd.DataFrame({"Note": [empty_note]})
+    e = edges[edges["Bet?"].eq("Bet") & (edges["Liquidity $"].fillna(0) >= min_liquidity)].copy()
+    if e.empty:
+        return pd.DataFrame({"Note": [empty_note]})
+    e["Pick"] = pick(e)
+    e = e.sort_values(["tip_utc", "Edge (pts)"], ascending=[True, False])
+    return pd.DataFrame({
+        "Tip (CT)": e["Tip (CT)"], "Pick": e.Pick, "Price ¢": e["Price ¢"], "Chance %": e["Adjusted Chance %"],
+        "Edge (pts)": e["Edge (pts)"], "Pays per $1": e["Pays per $1"],
+        "Expected Return per $1": (e["Adjusted Chance %"] / e["Price ¢"]).round(3), "Liquidity $": e["Liquidity $"],
+    }).reset_index(drop=True)
