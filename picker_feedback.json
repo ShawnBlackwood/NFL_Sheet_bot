@@ -1,73 +1,73 @@
 {
  "legs": {
   "ast|OVER": {
-   "n": 60,
-   "pred": 0.5604,
-   "real": 0.4833,
-   "adj": -0.033,
+   "n": 63,
+   "pred": 0.5599,
+   "real": 0.4921,
+   "adj": -0.0299,
    "muted": false
   },
   "ast|UNDER": {
-   "n": 872,
-   "pred": 0.7834,
-   "real": 0.7603,
-   "adj": -0.0211,
+   "n": 968,
+   "pred": 0.7825,
+   "real": 0.7583,
+   "adj": -0.0224,
    "muted": false
   },
   "blk|OVER": {
-   "n": 34,
-   "pred": 0.5117,
-   "real": 0.6471,
-   "adj": 0.0404,
+   "n": 39,
+   "pred": 0.5109,
+   "real": 0.6154,
+   "adj": 0.0342,
    "muted": false
   },
   "blk|UNDER": {
-   "n": 898,
-   "pred": 0.6579,
-   "real": 0.5969,
-   "adj": -0.056,
-   "muted": true
+   "n": 992,
+   "pred": 0.6573,
+   "real": 0.6079,
+   "adj": -0.0457,
+   "muted": false
   },
   "goals|OVER": {
-   "n": 4,
-   "pred": 0.5334,
-   "real": 0.25,
-   "adj": -0.0135,
+   "n": 7,
+   "pred": 0.5259,
+   "real": 0.4286,
+   "adj": -0.0078,
    "muted": false
   },
   "goals|UNDER": {
-   "n": 928,
-   "pred": 0.8161,
-   "real": 0.8459,
-   "adj": 0.0275,
+   "n": 1024,
+   "pred": 0.8169,
+   "real": 0.8457,
+   "adj": 0.0267,
    "muted": false
   },
   "hits|OVER": {
-   "n": 246,
-   "pred": 0.5568,
-   "real": 0.5854,
-   "adj": 0.0216,
+   "n": 263,
+   "pred": 0.5577,
+   "real": 0.5779,
+   "adj": 0.0155,
    "muted": false
   },
   "hits|UNDER": {
-   "n": 686,
-   "pred": 0.6464,
-   "real": 0.6603,
-   "adj": 0.0125,
+   "n": 768,
+   "pred": 0.6474,
+   "real": 0.6628,
+   "adj": 0.0139,
    "muted": false
   },
   "pts|OVER": {
-   "n": 137,
-   "pred": 0.5623,
-   "real": 0.5109,
-   "adj": -0.0324,
+   "n": 149,
+   "pred": 0.5613,
+   "real": 0.5101,
+   "adj": -0.0334,
    "muted": false
   },
   "pts|UNDER": {
-   "n": 795,
-   "pred": 0.7208,
-   "real": 0.6893,
-   "adj": -0.0286,
+   "n": 882,
+   "pred": 0.7196,
+   "real": 0.6882,
+   "adj": -0.0288,
    "muted": false
   },
   "saves|OVER": {
@@ -78,24 +78,24 @@
    "muted": false
   },
   "saves|UNDER": {
-   "n": 26,
-   "pred": 0.5512,
-   "real": 0.6154,
-   "adj": 0.0158,
+   "n": 30,
+   "pred": 0.549,
+   "real": 0.6,
+   "adj": 0.0139,
    "muted": false
   },
   "sog|OVER": {
-   "n": 287,
-   "pred": 0.5646,
-   "real": 0.4878,
-   "adj": -0.06,
+   "n": 317,
+   "pred": 0.5648,
+   "real": 0.4953,
+   "adj": -0.0556,
    "muted": true
   },
   "sog|UNDER": {
-   "n": 645,
-   "pred": 0.6261,
-   "real": 0.6465,
-   "adj": 0.0182,
+   "n": 714,
+   "pred": 0.6267,
+   "real": 0.6387,
+   "adj": 0.0107,
    "muted": false
   }
  },
