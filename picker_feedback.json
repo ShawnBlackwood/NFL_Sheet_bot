@@ -1,80 +1,80 @@
 {
  "legs": {
   "ast|OVER": {
-   "n": 84,
-   "pred": 0.5575,
-   "real": 0.4881,
-   "adj": -0.0355,
+   "n": 86,
+   "pred": 0.5576,
+   "real": 0.4884,
+   "adj": -0.0359,
    "muted": false
   },
   "ast|UNDER": {
-   "n": 1393,
-   "pred": 0.7787,
-   "real": 0.7645,
-   "adj": -0.0134,
+   "n": 1426,
+   "pred": 0.7796,
+   "real": 0.7651,
+   "adj": -0.0138,
    "muted": false
   },
   "blk|OVER": {
-   "n": 51,
-   "pred": 0.5116,
-   "real": 0.6275,
-   "adj": 0.0451,
+   "n": 52,
+   "pred": 0.5117,
+   "real": 0.6154,
+   "adj": 0.0408,
    "muted": false
   },
   "blk|UNDER": {
-   "n": 1426,
-   "pred": 0.6577,
+   "n": 1460,
+   "pred": 0.6573,
    "real": 0.6192,
-   "adj": -0.0365,
+   "adj": -0.0361,
    "muted": false
   },
   "goals|OVER": {
-   "n": 10,
-   "pred": 0.5307,
-   "real": 0.5,
-   "adj": -0.0034,
+   "n": 11,
+   "pred": 0.5304,
+   "real": 0.4545,
+   "adj": -0.0092,
    "muted": false
   },
   "goals|UNDER": {
-   "n": 1467,
-   "pred": 0.8167,
-   "real": 0.8514,
-   "adj": 0.0329,
+   "n": 1501,
+   "pred": 0.8171,
+   "real": 0.8521,
+   "adj": 0.0332,
    "muted": false
   },
   "hits|OVER": {
-   "n": 374,
-   "pred": 0.5583,
-   "real": 0.5668,
-   "adj": 0.007,
+   "n": 389,
+   "pred": 0.5586,
+   "real": 0.5681,
+   "adj": 0.0079,
    "muted": false
   },
   "hits|UNDER": {
-   "n": 1103,
-   "pred": 0.6497,
-   "real": 0.651,
-   "adj": 0.0012,
+   "n": 1123,
+   "pred": 0.6492,
+   "real": 0.6527,
+   "adj": 0.0032,
    "muted": false
   },
   "pts|OVER": {
-   "n": 224,
-   "pred": 0.5598,
-   "real": 0.4821,
-   "adj": -0.0572,
+   "n": 228,
+   "pred": 0.5596,
+   "real": 0.4868,
+   "adj": -0.0539,
    "muted": true
   },
   "pts|UNDER": {
-   "n": 1253,
-   "pred": 0.7175,
-   "real": 0.6927,
+   "n": 1284,
+   "pred": 0.7186,
+   "real": 0.6939,
    "adj": -0.0232,
    "muted": false
   },
   "saves|OVER": {
-   "n": 10,
+   "n": 11,
    "pred": 0.5211,
-   "real": 0.7,
-   "adj": 0.0199,
+   "real": 0.6364,
+   "adj": 0.0139,
    "muted": false
   },
   "saves|UNDER": {
@@ -85,17 +85,17 @@
    "muted": false
   },
   "sog|OVER": {
-   "n": 457,
-   "pred": 0.5657,
-   "real": 0.5164,
-   "adj": -0.042,
+   "n": 473,
+   "pred": 0.5663,
+   "real": 0.5116,
+   "adj": -0.0468,
    "muted": false
   },
   "sog|UNDER": {
-   "n": 1020,
+   "n": 1039,
    "pred": 0.6257,
-   "real": 0.6333,
-   "adj": 0.0071,
+   "real": 0.6304,
+   "adj": 0.0044,
    "muted": false
   }
  },
