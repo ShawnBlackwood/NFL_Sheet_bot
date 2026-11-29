@@ -1,87 +1,87 @@
 {
  "legs": {
   "ast|OVER": {
-   "n": 330,
-   "pred": 0.7326,
-   "real": 0.7939,
-   "adj": 0.0494,
+   "n": 352,
+   "pred": 0.733,
+   "real": 0.8011,
+   "adj": 0.0555,
    "muted": false
   },
   "ast|UNDER": {
-   "n": 675,
+   "n": 721,
    "pred": 0.8261,
-   "real": 0.7926,
-   "adj": -0.03,
+   "real": 0.792,
+   "adj": -0.0308,
    "muted": false
   },
   "blk|OVER": {
-   "n": 48,
-   "pred": 0.603,
-   "real": 0.6875,
-   "adj": 0.0317,
+   "n": 50,
+   "pred": 0.6015,
+   "real": 0.7,
+   "adj": 0.0379,
    "muted": false
   },
   "blk|UNDER": {
-   "n": 108,
-   "pred": 0.776,
-   "real": 0.7963,
-   "adj": 0.0117,
+   "n": 117,
+   "pred": 0.7762,
+   "real": 0.8034,
+   "adj": 0.0162,
    "muted": false
   },
   "pts|OVER": {
-   "n": 500,
-   "pred": 0.7343,
-   "real": 0.784,
-   "adj": 0.0429,
+   "n": 539,
+   "pred": 0.7347,
+   "real": 0.7811,
+   "adj": 0.0403,
    "muted": false
   },
   "pts|UNDER": {
-   "n": 1128,
-   "pred": 0.7974,
-   "real": 0.805,
-   "adj": 0.007,
+   "n": 1186,
+   "pred": 0.797,
+   "real": 0.8002,
+   "adj": 0.0029,
    "muted": false
   },
   "reb|OVER": {
-   "n": 574,
-   "pred": 0.769,
-   "real": 0.838,
-   "adj": 0.0605,
+   "n": 611,
+   "pred": 0.7686,
+   "real": 0.8363,
+   "adj": 0.0599,
    "muted": false
   },
   "reb|UNDER": {
-   "n": 969,
-   "pred": 0.8236,
-   "real": 0.7719,
-   "adj": -0.0477,
+   "n": 1035,
+   "pred": 0.8237,
+   "real": 0.7778,
+   "adj": -0.0427,
    "muted": false
   },
   "stl|OVER": {
-   "n": 132,
-   "pred": 0.6241,
-   "real": 0.7121,
-   "adj": 0.0548,
+   "n": 144,
+   "pred": 0.6237,
+   "real": 0.7014,
+   "adj": 0.05,
    "muted": false
   },
   "stl|UNDER": {
-   "n": 311,
-   "pred": 0.786,
-   "real": 0.7428,
-   "adj": -0.0344,
+   "n": 334,
+   "pred": 0.787,
+   "real": 0.7545,
+   "adj": -0.0262,
    "muted": false
   },
   "tpm|OVER": {
-   "n": 351,
-   "pred": 0.7039,
-   "real": 0.7293,
-   "adj": 0.0207,
+   "n": 372,
+   "pred": 0.7044,
+   "real": 0.7258,
+   "adj": 0.0176,
    "muted": false
   },
   "tpm|UNDER": {
-   "n": 898,
-   "pred": 0.8049,
-   "real": 0.8396,
-   "adj": 0.0319,
+   "n": 954,
+   "pred": 0.805,
+   "real": 0.8333,
+   "adj": 0.0262,
    "muted": false
   }
  },
