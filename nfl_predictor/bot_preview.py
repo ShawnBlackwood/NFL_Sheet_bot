@@ -108,7 +108,8 @@ def preview(mem: Path, date: str, all_bets: bool = False) -> list[dict]:
                               "price": m.last_price, "edge": m.last_prob - m.last_price, "liquidity": m.liquidity})
         bets = learner.best_bets(edges.dropna(subset=["price", "model_prob"]), learner.state()["decisions"])
         bets = bets.head(MAX_BETS_WEEK if all_bets else MAX_BETS)
-        bets = bets.assign(_k=bets.game_id.map(when)).sort_values(["_k", "stake"], ascending=[True, False])
+        if len(bets):  # an empty result has no columns to sort on
+            bets = bets.assign(_k=bets.game_id.map(when)).sort_values(["_k", "stake"], ascending=[True, False])
         for b in bets.itertuples():
             stake = max(MIN_STAKE, round(b.stake * PICKER_BANKROLL, 2))  # never under $1
             add("Best Bet", b.game_id, f"{b.side} at {100 * b.price:.0f}¢", b.model_prob, stake,
