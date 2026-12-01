@@ -44,6 +44,19 @@ def needs_refresh(dest, season) -> bool:
     return time.time() - dest.stat().st_mtime > STALE_AFTER
 
 
+def looks_like_csv(content: bytes, dest) -> bool:
+    """True when a fresh download has the same header as the copy on disk and is not much smaller."""
+    if content[:1] == b"<" or b"," not in content[:2000]:
+        return False
+    with open(dest, "rb") as f:
+        old_header = f.readline().strip()
+    new_header = content.split(b"\n", 1)[0].strip()
+    old_cols, new_cols = set(old_header.split(b",")), set(new_header.split(b","))
+    if old_cols - new_cols:  # a column we rely on disappeared
+        return False
+    return len(content) >= 0.5 * dest.stat().st_size
+
+
 def job(name, season, url):
     dest = RAW / (f"{name}_{season}.csv" if season else f"{name}.csv")
     if not needs_refresh(dest, season):
@@ -51,6 +64,10 @@ def job(name, season, url):
     content = fetch(url)
     if content is None:
         return dest.name, "not published"
+    if dest.exists() and not looks_like_csv(content, dest):
+        # A broken download (an error page, or a cut-off file) must not replace the good copy we have.
+        print(f"Collector: {dest.name} download looked broken ({len(content)} bytes); keeping the previous copy")
+        return dest.name, "cached"
     dest.write_bytes(content)
     return dest.name, f"{len(content) / 1e6:.1f} MB"
 
