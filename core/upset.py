@@ -9,6 +9,11 @@ has one, else the bot's own) and any sport-specific factors. From the finished g
   grit        how it plays in the game after a loss, against its own average (the "will" to bounce back)
   volatility  how widely its margins swing: an underdog that swings widely springs more upsets
   head2head   the home side's record in the last meetings of the two teams
+  schedule    a running team rating that accounts for who each team played (an Elo on scoring margins), giving three factors:
+              - form vs schedule: recent margins against what the opponents' strength said they should be (beating three bad teams
+                by 15 counts for less than raw momentum suggests)
+              - steps up: how the underdog does against stronger opponents than itself, against expectation
+              - plays down: how the favourite does against weaker opponents than itself, against expectation
   + extras    sport factors the sheet adds, e.g. a star missing, the favourite's shooting luck, a division rivalry
 
 A logistic regression learns, from the sheet's own finished games, how far each factor moves the favourite's chance beyond the
@@ -28,9 +33,12 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.preprocessing import StandardScaler
 
 WATCH_MIN, WATCH_GAIN = 0.38, 0.04
-BASE = ["rest", "fatigue", "momentum", "clutch", "grit", "volatility"]
+SCHEDULE = ["sos_form", "steps_up", "plays_down"]  # tried on the check season; kept for a sport only if they lower its log loss
+BASE = ["rest", "fatigue", "momentum", "clutch", "grit", "volatility"] + SCHEDULE
+RATING_K, RATING_CARRY = 0.08, 0.6   # rating update per game (share of the surprise) and how much carries into a new season
 LABEL = {"rest": "Rest", "fatigue": "Fatigue", "momentum": "Momentum", "clutch": "Clutch", "grit": "Grit / bounce-back",
          "volatility": "Volatility", "h2h": "Head-to-head",
+         "sos_form": "Form vs schedule", "steps_up": "Steps up vs stronger teams", "plays_down": "Plays down to weaker teams",
          # sport-specific factors
          "star_out": "Star out", "missing_pts": "Missing production", "star_heat": "Star heat (it factor)", "threes": "Three-point reliance",
          "shot_share": "Shot share", "luck": "Luck (PDO)", "qb_change": "QB change", "turnover_luck": "Turnover luck",
@@ -42,15 +50,35 @@ def _prior_ewm(s, hl):
     return s.shift(1).ewm(halflife=hl, ignore_na=True).mean()
 
 
+def ratings(games):
+    """Point-in-time team ratings (expected margin vs an average team) before every game: an Elo on scoring margins, so a team's
+    rating rises only when it beats what its opponents' ratings said. Returns game_id -> (home rating, away rating) before the game."""
+    g = games.sort_values(["date", "game_id"])
+    R, season, out = {}, {}, {}
+    for r in g.itertuples(index=False):
+        for tm in (r.home, r.away):
+            if season.get(tm, r.season) != r.season:  # new season: keep part of last season's level
+                R[tm] = RATING_CARRY * R.get(tm, 0.0)
+            season[tm] = r.season
+        rh, ra = R.get(r.home, 0.0), R.get(r.away, 0.0)
+        out[r.game_id] = (rh, ra)
+        if r.played and r.hs == r.hs and r.as_ == r.as_:
+            surprise = (r.hs - r.as_) - (rh - ra)
+            R[r.home], R[r.away] = rh + RATING_K * surprise, ra - RATING_K * surprise
+    return pd.DataFrame([(k, a, b) for k, (a, b) in out.items()], columns=["game_id", "r_home", "r_away"])
+
+
 def team_form(games, close=5.0, rest_cap=10, hl=4):
     """One row per team per game with point-in-time factors (only games before it count)."""
     g = games.copy()
     g["date_dt"] = pd.to_datetime(g.date)
+    g = g.merge(ratings(g), on="game_id", how="left")
     rows = []
     for side, opp in (("home", "away"), ("away", "home")):
         m = (g.hs - g.as_) if side == "home" else (g.as_ - g.hs)
         rows.append(pd.DataFrame({"game_id": g.game_id, "date_dt": g.date_dt, "season": g.season, "team": g[side],
-                                  "opp": g[opp], "margin": m, "played": g.played}))
+                                  "opp": g[opp], "margin": m, "played": g.played,
+                                  "rating": g[f"r_{side}"], "opp_rating": g[f"r_{opp}"]}))
     t = pd.concat(rows, ignore_index=True).sort_values(["team", "date_dt", "game_id"]).reset_index(drop=True)
     by = t.groupby("team", sort=False)
     t["rest"] = by.date_dt.diff().dt.days.clip(upper=rest_cap).fillna(rest_cap)
@@ -75,6 +103,18 @@ def team_form(games, close=5.0, rest_cap=10, hl=4):
     gs = rel.groupby(t.team).transform(lambda s: s.shift(1).rolling(20, min_periods=1).sum()).fillna(0)
     gn = rel.notna().astype(float).groupby(t.team).transform(lambda s: s.shift(1).rolling(20, min_periods=1).sum()).fillna(0)
     t["grit"] = gs / (gn + 5)
+    # schedule-aware form: margin against what the two ratings said, before the game (positive = beat expectations)
+    resid = (pm - (t.rating - t.opp_rating)).where(t.played)
+    t["sos_form"] = resid.groupby(t.team).transform(lambda s: _prior_ewm(s, hl)).fillna(0)
+    t["sos"] = t.opp_rating.where(t.played).groupby(t.team).transform(lambda s: s.shift(1).rolling(10, min_periods=1).mean())
+
+    def split(mask, prior=4):  # shrunk average surprise in the team's last 30 games of one kind (stronger / weaker opponents)
+        x = resid.where(mask)
+        s_ = x.groupby(t.team).transform(lambda s: s.shift(1).rolling(30, min_periods=1).sum()).fillna(0)
+        n_ = x.notna().astype(float).groupby(t.team).transform(lambda s: s.shift(1).rolling(30, min_periods=1).sum()).fillna(0)
+        return s_ / (n_ + prior), n_
+    t["vs_stronger"], t["n_stronger"] = split(t.opp_rating > t.rating)
+    t["vs_weaker"], t["n_weaker"] = split(t.opp_rating <= t.rating)
     t["n_prior"] = by.cumcount()
     return t
 
@@ -100,7 +140,8 @@ def head2head(games, years=3, last=5):
 def frame(games, extras=(), close=5.0, rest_cap=10):
     """Favourite-perspective table: one row per game, factors as favourite minus underdog."""
     t = team_form(games, close, rest_cap)
-    cols = ["game_id", "team"] + BASE + ["clutch_w", "clutch_n", "n_prior", "form", "season_m"]
+    cols = ["game_id", "team"] + [c for c in BASE if c not in ("steps_up", "plays_down")] + \
+        ["clutch_w", "clutch_n", "n_prior", "form", "season_m", "vs_stronger", "n_stronger", "vs_weaker", "n_weaker", "sos", "rating"]
     g = games.merge(t[cols].rename(columns={"team": "home", **{c: f"h_{c}" for c in cols[2:]}}), on=["game_id", "home"], how="left")
     g = g.merge(t[cols].rename(columns={"team": "away", **{c: f"a_{c}" for c in cols[2:]}}), on=["game_id", "away"], how="left")
     g = g.merge(head2head(games), on="game_id", how="left")
@@ -108,9 +149,11 @@ def frame(games, extras=(), close=5.0, rest_cap=10):
     sgn = np.where(fav_home, 1.0, -1.0)
     g["fav"], g["dog"] = np.where(fav_home, g.home, g.away), np.where(fav_home, g.away, g.home)
     g["p_fav"] = np.where(fav_home, g.p_home, 1 - g.p_home)
-    for c in ("rest", "fatigue", "momentum", "clutch", "grit"):
+    for c in ("rest", "fatigue", "momentum", "clutch", "grit", "sos_form"):
         g[c] = sgn * (g[f"h_{c}"] - g[f"a_{c}"])
     g["volatility"] = np.where(fav_home, g.a_volatility, g.h_volatility)  # the underdog's swings
+    g["steps_up"] = np.where(fav_home, g.a_vs_stronger, g.h_vs_stronger)   # how the underdog does against better teams
+    g["plays_down"] = np.where(fav_home, g.h_vs_weaker, g.a_vs_weaker)     # how the favourite does against weaker teams
     g["h2h"] = sgn * g.h2h
     for c in extras:  # a side factor is favourite minus underdog; a game factor (no h_/a_ columns, e.g. a rivalry) is taken as is
         g[c] = sgn * (g[f"h_{c}"] - g[f"a_{c}"]) if f"h_{c}" in g else g[c] if c in g else 0.0
@@ -122,7 +165,8 @@ def frame(games, extras=(), close=5.0, rest_cap=10):
 # The direction each factor should push the favourite's chance (factor = favourite minus underdog, volatility = the underdog's).
 # A factor that comes out the other way is more likely noise than insight with a season or two of games: it is dropped and the
 # model refitted, so every reason the tab gives points the way common sense does.
-EXPECT = {"rest": 1, "fatigue": -1, "momentum": 1, "clutch": 1, "grit": 1, "volatility": -1, "h2h": 1}
+EXPECT = {"rest": 1, "fatigue": -1, "momentum": 1, "clutch": 1, "grit": 1, "volatility": -1, "h2h": 1,
+          "sos_form": 1, "steps_up": -1, "plays_down": 1}
 
 
 class OffsetLogit:
@@ -175,10 +219,19 @@ def fit(g, extras, expect_extra=None, min_prior=5, watch_min=WATCH_MIN):
     last = tr.season.max()
     a, b = tr[tr.season < last], tr[tr.season == last]
     if len(a) >= 200 and len(b) >= 50:
-        m, sc, Xa = _fit_signed(a, X, expect)
-        p = m.proba(b.z.values, sc.transform(b[Xa]) if Xa else np.zeros((len(b), 0)))
         y = b.fav_won.values
         ll = lambda q: float(-np.mean(y * np.log(np.clip(q, 1e-3, 1)) + (1 - y) * np.log(np.clip(1 - q, 1e-3, 1))))  # noqa: E731
+
+        def held_out(feats):
+            m, sc, Xa = _fit_signed(a, feats, expect)
+            return m.proba(b.z.values, sc.transform(b[Xa]) if Xa else np.zeros((len(b), 0)))
+        p = held_out(X)
+        without = [c for c in X if c not in SCHEDULE]
+        p0 = held_out(without)
+        if ll(p0) <= ll(p):  # the schedule factors did not help on the check: leave them out for this sport
+            X, p, check["schedule_factors"] = without, p0, f"left out (log loss {ll(p):.4f} with them vs {ll(p0):.4f} without)"
+        else:
+            check["schedule_factors"] = f"kept (log loss {ll(p):.4f} with them vs {ll(p0):.4f} without)"
         up_b = (1 - b.p_fav.values) >= watch_min
         flag = ((1 - p) >= 0.5) | (((1 - p) >= watch_min) & ((1 - p) - (1 - b.p_fav.values) >= WATCH_GAIN))
         check.update({"checked_on_season": int(last), "check_games": len(b), "logloss_pregame": round(ll(b.p_fav.values), 4),
@@ -211,6 +264,18 @@ def describe(r, c, sport_text):
         return f"Grit: {d} answers losses better than {f}"
     if c == "volatility":
         return f"Volatility: {d}'s results swing widely (±{r.volatility:.0f})"
+    if c == "sos_form":
+        x, y = r[dpre + "sos_form"], r[pre + "sos_form"]
+        return (f"Form vs schedule: lately {d} {x:+.1f} a game vs what its opponents' strength predicted, {f} {y:+.1f}"
+                if x - y >= 0.05 else "")
+    if c == "steps_up":
+        n = int(r[dpre + "n_stronger"])
+        return (f"Steps up: {d} beats expectations by {r.steps_up:.1f} a game against stronger teams ({n} games)"
+                if n and r.steps_up >= 0.05 else "")
+    if c == "plays_down":
+        n = int(r[pre + "n_weaker"])
+        return (f"Plays down: {f} falls {-r.plays_down:.1f} a game short of expectations against weaker teams ({n} games)"
+                if n and r.plays_down <= -0.05 else "")
     if c == "h2h":
         return f"Head-to-head: {r.home} {r.h2h_rec} vs {r.away} in recent meetings" if r.h2h_rec else ""
     return sport_text.get(c, lambda r: c)(r)
@@ -321,6 +386,9 @@ def check_rows(check, sport):
                             f"{100 * check['watch_min']:.0f}%+ pre-game: {check['pregame_dog_38_upset_pct']}% upsets")})
     elif check.get("note"):
         out.append({"Section": "How it learned", "Game": check["note"]})
+    if check.get("schedule_factors"):
+        out.append({"Section": "How it learned", "Game": "Schedule-strength factors (form vs schedule, steps up, plays down)",
+                    "Why": check["schedule_factors"]})
     if check.get("weights"):
         w = {k: v for k, v in check["weights"].items() if k != "pre-game number"}
         top = sorted(w.items(), key=lambda kv: -abs(kv[1]))[:6]
