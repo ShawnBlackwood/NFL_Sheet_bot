@@ -1,5 +1,6 @@
 {
  "games": 7073,
+ "schedule_factors": "left out (log loss 0.4237 with them vs 0.4191 without)",
  "checked_on_season": 2027,
  "check_games": 1440,
  "logloss_pregame": 0.4168,
