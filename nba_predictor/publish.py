@@ -34,10 +34,16 @@ def projections_tab(proj, injuries):
     d["Starter"] = d.starter_last.map({1.0: "Yes", 0.0: "No"}).fillna("")
     d["Rest"] = d.apply(lambda r: "Back-to-back" if r.b2b == 1 else ("" if pd.isna(r.rest_days) else f"{int(r.rest_days)}d"), axis=1)
     d["Returning"] = d.games_missed.map(lambda g: f"missed {int(g)}" if g >= 1 else "")
+    names = {"pts": "pts", "reb": "reb", "ast": "ast", "tpm": "threes"}
+
+    def matchup(r):  # how tonight's defence has treated this role, beyond how it treats everyone (at least half a unit, or 0.25 for threes)
+        bits = [f"{names[s]} {r[f'mu_{s}']:+.1f}" for s in names if abs(r.get(f"mu_{s}", 0) or 0) >= (0.25 if s == "tpm" else 0.5)]
+        return f"{r.opp} vs {r.role}s: " + ", ".join(bits) if bits else ""
+    d["Matchup"] = d.apply(matchup, axis=1) if "role" in d else ""
     out = pd.DataFrame({
         "Player": d.player, "Team": d.team, "Opp": d.opp, "Date": d.date, "Home": d.home.map({1: "Home", 0: "Away"}),
         "Starter": d.Starter, "Min (recent)": d.form_min.round(1), "Rest": d.Rest, "Returning": d.Returning,
-        "Injury Report": d["Injury Report"],
+        "Injury Report": d["Injury Report"], "Matchup": d.Matchup,
         "Points": d.pts.round(1), "Pts 10th": d.pts_p10.round(1), "Pts 90th": d.pts_p90.round(1),
         "Rebounds": d.reb.round(1), "Assists": d.ast.round(1), "3-PT Made": d.tpm.round(1),
         "Steals": d.stl.round(1), "Blocks": d.blk.round(1), "Turnovers": d.tov.round(1),
@@ -121,6 +127,8 @@ def backtest_tab(bt):
         "Stat": bt.stat, "Used": bt.source, "Learner": bt.method, "Games": bt.games, "Avg Miss (model)": bt.mae_model.round(2),
         "Avg Miss (recent avg)": bt.mae_recent_average.round(2), "Better by %": bt.gain_pct.round(1),
         "Inside 80% Range": (100 * bt.inside_80pct_range).round(0), "Rest Features Added %": bt.rest_gain_pct.round(2), "Teammates-Out Added %": bt.teammate_gain_pct.round(2), "Same-Opponent History Added %": bt.opp_history_gain_pct.round(2),
+        "Style Matchup Added %": bt.matchup_gain_pct.round(2) if "matchup_gain_pct" in bt else None,
+        "Style Matchup Used": bt.matchup_used.map({True: "Yes", False: "No"}) if "matchup_used" in bt else None,
         "Confident Picks (58%+)": bt.confident_picks, "Confident Hit Rate %": (100 * bt.confident_hit_rate).round(1),
     })
 

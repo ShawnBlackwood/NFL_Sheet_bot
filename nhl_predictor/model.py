@@ -47,8 +47,8 @@ def trainable(p, stat):
 
 
 class Fitted:
-    def __init__(self, rows, stat, method="hgb"):
-        self.cols = [c for c in X if rows[c].notna().any()]
+    def __init__(self, rows, stat, method="hgb", cols=None):
+        self.cols = [c for c in (cols or X) if rows[c].notna().any()]
         x, y = rows[self.cols], rows[stat]
         self.ms = []
         if method in ("hgb", "ensemble"):

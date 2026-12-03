@@ -20,7 +20,7 @@ from config import MEMORY, PROCESSED
 
 FILES = ("backtest.csv", "mc_backtest.csv", "dists.pkl")
 SAVED = MEMORY / "backtest"
-REQUIRED = ("method", "mae_xgb", "opp_history_gain_pct", "teammate_gain_pct")
+REQUIRED = ("method", "mae_xgb", "opp_history_gain_pct", "teammate_gain_pct", "matchup_gain_pct")
 
 if __name__ == "__main__":
     warnings.filterwarnings("ignore", category=RuntimeWarning)
@@ -30,7 +30,7 @@ if __name__ == "__main__":
     compiler.build()
     fresh = (SAVED / "dists.pkl").exists() and time.time() - (SAVED / "dists.pkl").stat().st_mtime < 30 * 3600
     if fresh:  # a back-test saved by an older version of the model (different columns or missing pieces) is not reusable
-        fresh = set(pd.read_csv(SAVED / "backtest.csv").columns) >= set(REQUIRED) and "_cal" in pickle.load(open(SAVED / "dists.pkl", "rb"))
+        fresh = set(pd.read_csv(SAVED / "backtest.csv").columns) >= set(REQUIRED) and {"_cal", "_matchup"} <= set(pickle.load(open(SAVED / "dists.pkl", "rb")))
     if os.environ.get("NBA_REUSE_BACKTEST") == "1" and fresh:
         for f in FILES:
             shutil.copy(SAVED / f, PROCESSED / f)
