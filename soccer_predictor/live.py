@@ -131,8 +131,8 @@ def backtest_rows(m):
     return pd.concat([model.backtest(res, lg) for lg in LEAGUES if (res.league == lg).sum() > 60], ignore_index=True)
 
 
-SPREAD_DESC = {"-0.5": "-0.5 (win)", "+0.5": "+0.5 (win or draw)", "-1.5": "-1.5 (win by 2+)", "+1.5": "+1.5 (lose by 1 at most)",
-               "-2.5": "-2.5 (win by 3+)", "+2.5": "+2.5 (lose by 2 at most)"}
+SPREAD_DESC = {"-0.5": "Win (-0.5)", "+0.5": "Win or draw (+0.5)", "-1.5": "Win by 2+ (-1.5)", "+1.5": "Lose by 1 at most (+1.5)",
+               "-2.5": "Win by 3+ (-2.5)", "+2.5": "Lose by 2 at most (+2.5)"}  # words first: a cell starting with + or - is read as a formula
 
 
 def type_rows(d, sample):
