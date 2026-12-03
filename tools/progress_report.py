@@ -148,6 +148,19 @@ for bot in ["nfl", "nba", "nhl"]:
                       "profit": round(paid - staked, 2), "open_stakes": round(open_stakes, 2),
                       "balance": round(START + paid - staked - open_stakes, 2),
                       "first_bet": str(sl.placed_at.dropna().min())[:10] if len(sl) and sl.placed_at.notna().any() else ""})
+# College and soccer: one $10 Bet Account each (single bets, no slips), started at the same reset
+for bot, label in [("cbb", "College"), ("soccer", "Soccer")]:
+    ba = mem(bot, "bet_account.csv.gz")
+    if not len(ba):
+        accts.append({"bot": label, "account": "Bet Account", "label": f"{label} Bet Account", "slips_settled": 0, "staked": 0.0,
+                      "paid_out": 0.0, "profit": 0.0, "open_stakes": 0.0, "balance": START, "first_bet": ""})
+        continue
+    done, open_ = ba[ba.status == "settled"], ba[ba.status == "open"]
+    staked, paid = float(done.stake.sum()), float(done.payout.fillna(0).sum())
+    accts.append({"bot": label, "account": "Bet Account", "label": f"{label} Bet Account", "slips_settled": len(done),
+                  "staked": round(staked, 2), "paid_out": round(paid, 2), "profit": round(paid - staked, 2),
+                  "open_stakes": round(float(open_.stake.sum()), 2), "balance": round(START + paid - staked - float(open_.stake.sum()), 2),
+                  "first_bet": str(ba.placed_at.dropna().min())[:10]})
 accts = pd.DataFrame(accts)
 
 # What each bot has learned: every setting its graded record has moved, and how far
