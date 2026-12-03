@@ -1,1 +1,1 @@
-{"min_gap": 0.06, "max_gap": 0.12, "max_price": 0.75, "n": 8, "roi": 0.14213332485345714, "tuned": false, "graded": 14, "default_n": 8, "default_roi": 0.14213332485345714, "at": "2026-11-27T01:09:33.152752+00:00"}
+{"min_gap": 0.06, "max_gap": 0.12, "max_price": 0.75, "n": 26, "roi": 0.2307427923310978, "tuned": false, "graded": 58, "default_n": 26, "default_roi": 0.2307427923310978, "at": "2026-12-03T08:22:54.318050+00:00"}
