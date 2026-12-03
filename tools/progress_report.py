@@ -1,8 +1,9 @@
-"""Builds the Bot Learning Progress data files from the four bots' memory branches.
+"""Builds the Bot Learning Progress data files from the five bots' memory branches.
 
 accuracy.json: one row per bot, measure and day (NFL: week) with how many predictions were graded and the share right.
 accounts.json: one row per simulated Picker account with its money since the bot started.
-Run from anywhere; reads git branches nfl/nba/nhl/cbb-model-memory of the NFL_Sheet_bot clone."""
+learned.json: one row per setting each bot has learned from its graded record (confidence scales, market weights, picker feedback).
+Run from anywhere; reads git branches nfl/nba/nhl/cbb/soccer-model-memory of the NFL_Sheet_bot clone."""
 import io, json, subprocess, sys, pathlib
 from datetime import datetime, timezone
 import pandas as pd
@@ -12,10 +13,30 @@ OUT = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else ".")
 START = 100.0  # every simulated account starts with $100
 
 
+FETCHED = set()
+
+
+def raw(bot, name):
+    if bot not in FETCHED:
+        subprocess.run(["git", "-C", REPO, "fetch", "-q", "origin", f"{bot}-model-memory:refs/remotes/origin/{bot}-model-memory"], check=True)
+        FETCHED.add(bot)
+    r = subprocess.run(["git", "-C", REPO, "show", f"origin/{bot}-model-memory:{name}"], capture_output=True)
+    return r.stdout if r.returncode == 0 else None
+
+
 def mem(bot, name):
-    subprocess.run(["git", "-C", REPO, "fetch", "-q", "origin", f"{bot}-model-memory:refs/remotes/origin/{bot}-model-memory"], check=True)
-    raw = subprocess.run(["git", "-C", REPO, "show", f"origin/{bot}-model-memory:{name}"], capture_output=True, check=True).stdout
-    return pd.read_csv(io.BytesIO(raw), compression="gzip" if name.endswith(".gz") else None)
+    b = raw(bot, name)
+    if b is None:
+        return pd.DataFrame()
+    return pd.read_csv(io.BytesIO(b), compression="gzip" if name.endswith(".gz") else None, low_memory=False)
+
+
+def js(bot, name):
+    b = raw(bot, name)
+    try:
+        return json.loads(b) if b else None
+    except ValueError:
+        return None
 
 
 rows = []
@@ -68,6 +89,44 @@ s["wlabel"] = "Week " + s.week.astype(str).str.zfill(2)
 s["date"] = s.kickoff.str[:10]
 add("NFL", "Suggested picks hit", "week", s, "wlabel", "date", "right")
 
+# NHL: game goal totals against 5.5 (logged expected goals vs the final), once the game log carries them
+if {"exp_home", "act_home"} <= set(g.columns):
+    from scipy.stats import poisson
+    t = g[g.exp_home.notna() & g.act_home.notna()].copy()
+    lam = t.exp_home.astype(float) + t.exp_away.astype(float)
+    t["right"] = ((1 - poisson.cdf(5, lam)) > 0.5) == ((t.act_home + t.act_away) > 5.5)
+    add("NHL", "Total goals O/U 5.5 right", "day", t, "date", "date", "right")
+
+# College: the side the bot favoured on the Polymarket spread and total lines it priced (graded from the final; pushes left out)
+sd = mem("cbb", "market_sides.csv.gz")
+if len(sd):
+    sd = sd[sd.result.notna()].copy()
+    sd["right"] = (sd.p_bot0 > 0.5) == (sd.result == 1)
+    sd["date"] = sd.first_logged.str[:10]
+    for (lg, kind), d in sd.groupby(["league", "kind"]):
+        add(lg.upper(), f"Polymarket {kind}s right", "day", d, "date", "date", "right")
+
+# Soccer: the model's spread (goal line) and team-total picks, by day
+sc = mem("soccer", "pred_log.csv.gz")
+if len(sc):
+    sc["day"] = pd.to_datetime(sc.date, utc=True).dt.tz_convert("America/Chicago").dt.strftime("%Y-%m-%d")
+    for col, measure in (("spread_hit", "Spread picks hit"), ("tt_hit", "Team-total picks hit")):
+        d = sc[sc[col].notna()].copy()
+        d["right"] = d[col].astype(str).isin(["True", "1.0", "1"])
+        add("Soccer", measure, "day", d, "day", "day", "right")
+
+# NFL: the side the bot leaned on Polymarket's game and prop markets, by kind and week (near-even prices only, one row per market)
+mb = mem("nfl", "market_bets.csv.gz")
+if len(mb):
+    mb = mb[mb.result.isin([0, 1]) & mb.entry_prob.notna() & mb.entry_price.between(0.30, 0.70)].drop_duplicates("market_id")
+    mb = mb.assign(right=(mb.entry_prob > 0.5) == (mb.result == 1))
+    weeks = mem("nfl", "game_predictions.csv.gz")[["game_id", "week"]].drop_duplicates("game_id")
+    mb = mb.merge(weeks.astype({"game_id": str}), left_on=mb.game_id.astype(str), right_on="game_id", how="inner", suffixes=("", "_w"))
+    mb["date"] = mb.week.map(wk)
+    mb["wlabel"] = "Week " + mb.week.astype(int).astype(str).str.zfill(2)
+    for typ, d in mb.groupby("type"):
+        add("NFL", f"Polymarket {typ.lower()} leans right", "week", d[d.date.notna()], "wlabel", "date", "right")
+
 acc = pd.DataFrame(rows)
 # 'date' of a week is the day its predictions were first logged; keep one per week
 acc["date"] = acc.groupby(["series", "period"]).date.transform("min")
@@ -88,12 +147,72 @@ for bot in ["nfl", "nba", "nhl"]:
                       "first_bet": str(sl.placed_at.dropna().min())[:10] if sl.placed_at.notna().any() else ""})
 accts = pd.DataFrame(accts)
 
+# What each bot has learned: every setting its graded record has moved, and how far
+learned = []
+
+
+def lrow(bot, source, kind, setting, value, graded=None, said=None, came=None, effect=""):
+    learned.append({"bot": bot, "source": source, "kind": kind, "setting": setting,
+                    "value": None if value is None else round(float(value), 3), "graded": None if graded is None else int(graded),
+                    "said_pct": None if said is None else round(100 * float(said), 1),
+                    "came_true_pct": None if came is None else round(100 * float(came), 1), "effect": effect})
+
+
+def cal_rows(bot, name="calibration.json"):
+    for kind, f in (js(bot, name) or {}).items():
+        a = f.get("a", 1.0)
+        eff = ("not enough graded yet" if f.get("a_hat") is None else "pulled toward 50% (was over-confident)" if a < 0.99
+               else "pushed out (was under-confident)" if a > 1.01 else "no change")
+        lrow(bot.upper() if bot != "soccer" else "Soccer", "graded predictions", kind, "confidence scale", a, f.get("n"),
+             f.get("said"), f.get("came_true"), ("chances " + eff) if f.get("a_hat") is not None and eff != "no change" else eff)
+
+
+def weight_rows(bot, files):
+    for kind, name in files:
+        f = js(bot, name)
+        if f and "w" in f:
+            lrow(bot.upper(), "graded prices", kind, "market weight", f["w"], f.get("n"),
+                 effect="0 = trust the market price, 1 = trust the bot")
+
+
+def feedback_rows(bot):
+    fb = js(bot, "picker_feedback.json") or {}
+    for key, v in sorted((fb.get("legs") or {}).items()):
+        stat, side = key.split("|")
+        lrow(bot.upper(), "graded prop leans", f"{stat} {side.lower()}", "chance adjustment (pts)", 100 * v["adj"], v["n"],
+             v["pred"], v["real"], "muted: kept out of slips" if v.get("muted") else
+             ("nudged " + ("up" if v["adj"] > 0 else "down")) if abs(v["adj"]) >= 0.005 else "no change")
+    for tier, v in sorted((fb.get("tiers") or {}).items()):
+        lrow(bot.upper(), "settled slips", f"{tier} slips", "stake scale", v["scale"], v["n"], v["pred"], v["real"],
+             f"stakes x{v['scale']:.2f}")
+
+
+for bot in ("nba", "nhl", "cbb", "soccer"):
+    cal_rows(bot)
+weight_rows("nba", [("Polymarket props", "market_weight.json")])
+weight_rows("nhl", [("Polymarket moneylines", "market_weight.json")])
+weight_rows("cbb", [("Polymarket moneylines", "market_weight.json"), ("Polymarket spreads", "market_weight_spread.json"),
+                    ("Polymarket totals", "market_weight_total.json")])
+weight_rows("nfl", [("Polymarket, all kinds", "market_weight.json")] +
+            [(f"Polymarket {t.lower()}s", f"market_weight_{t.lower().replace(' ', '_')}.json")
+             for t in ("Moneyline", "Spread", "Total", "Team Total", "Player Prop")])
+for bot in ("nba", "nhl", "nfl"):
+    feedback_rows(bot)
+dec = (js("nfl", "state.json") or {}).get("decisions", {})
+for key, label in (("min_edge_game", "min edge, game markets"), ("min_edge_prop", "min edge, player props"),
+                   ("pp_margin", "PrizePicks safety margin")):
+    if key in dec:
+        lrow("NFL", "graded bets and CLV", label, "threshold", dec[key], effect="learned from results and closing prices")
+learned = pd.DataFrame(learned)
+
 code = pathlib.Path(__file__).read_text()
 now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 meta = [{"label": "gen.py", "value": code, "type": "code", "lang": "python"},
-        {"label": "Input", "value": "the bots' memory branches (prop_log, game_log, pred_log, game_predictions, suggested_picks, picker_slips)"},
+        {"label": "Input", "value": "the bots' memory branches (prop_log, game_log, pred_log, market_sides, market_bets, game_predictions, suggested_picks, picker_slips, calibration, market weights, picker_feedback, state)"},
         {"label": "Built", "value": now}]
 (OUT / "accuracy.json").write_text(json.dumps({"rows": acc.to_dict("records"), "meta": meta}))
 (OUT / "accounts.json").write_text(json.dumps({"rows": accts.to_dict("records"), "meta": meta}))
+(OUT / "learned.json").write_text(json.dumps({"rows": learned.astype(object).where(learned.notna(), None).to_dict("records"), "meta": meta}))
 print(acc.to_string())
 print(accts.to_string())
+print(learned.to_string())
