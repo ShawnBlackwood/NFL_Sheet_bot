@@ -25,7 +25,7 @@ jobs:
       NHL_MEMORY_DIR: ${{ github.workspace }}/model-memory
       NHL_SPREADSHEET_ID: ${{ vars.NHL_SPREADSHEET_ID || '14crtlbzYm-NRGX_4mk03nMku5XOYd4KH3qEb0_rWUjo' }}
       PICKER_BANKROLL: '10'
-      PICKER_RISK_FACTOR: ${{ vars.PICKER_RISK_FACTOR || '1' }}   # how hard the Picker stakes (0.25-3)
+      PICKER_RISK_FACTOR: '2'   # how hard the Picker stakes (0.25-3)
       ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}   # optional: player prop lines across books (The Odds API)
     defaults:
       run:

@@ -3,7 +3,7 @@
 It starts at core.slips.PICKER_BANKROLL ($10) on the same reset date as the Picker accounts, so every sport grows from the same
 starting point. Each run it settles finished bets, then places the bot's Best Bets that start within the next 24 hours:
   * one bet per game, best first, as a buy of contracts at the listed price (a win pays $1 per contract)
-  * stake: 5% of the balance, never under $1 (core.slips.MIN_STAKE)
+  * stake: 5% of the balance x the risk factor (PICKER_RISK_FACTOR), at most core.slips.MAX_SLIP_PCT x min(factor, 2), never under $1
   * never more than core.slips.max_open() of the balance waiting on unfinished games
 A sport supplies the candidate bets and a grade function; this module keeps the ledger (one row per bet) and builds the tab.
 """
@@ -12,7 +12,7 @@ import json
 import numpy as np
 import pandas as pd
 
-from core.slips import MIN_STAKE, PICKER_BANKROLL, RESET_AT, max_open
+from core.slips import MAX_SLIP_PCT, MIN_STAKE, PICKER_BANKROLL, RESET_AT, RISK_FACTOR, max_open
 
 COLS = ["bet_id", "league", "game_id", "pick", "spec", "price", "chance", "stake", "tip_utc", "placed_at", "status", "payout",
         "settled_at", "result"]
@@ -68,7 +68,7 @@ def place(acct, cands, stamp, now_utc):
             continue
         if not 0.02 < float(r.price) < 0.98:
             continue
-        stake = float(max(MIN_STAKE, round(STAKE_PCT * bank)))
+        stake = float(max(MIN_STAKE, round(min(STAKE_PCT * RISK_FACTOR, MAX_SLIP_PCT * min(RISK_FACTOR, 2.0)) * bank)))
         if stake > bank - used or used + stake > max_open() * bank:
             break
         used += stake
@@ -103,8 +103,9 @@ def tab(acct, how_priced):
         ["", "Chance the bot gave vs hit rate", f"{100 * done.chance.mean():.1f}% said, {100 * won / max(won + lost, 1):.1f}% won" if won + lost else "",
          "a hit rate above what it said means the chances were too cautious"],
         ["", "Largest drop from a peak $", round(float((np.maximum.accumulate(path) - path).max()), 2), ""],
-        ["Rules", "How bets are chosen", "", f"the Best Bets that start within {WINDOW_H} hours, one per game, best first; {STAKE_PCT:.0%} of the "
-         f"balance each (never under ${MIN_STAKE:g}); {how_priced}"],
+        ["Rules", "How bets are chosen", "", f"the Best Bets that start within {WINDOW_H} hours, one per game, best first; "
+         f"{min(STAKE_PCT * RISK_FACTOR, MAX_SLIP_PCT * min(RISK_FACTOR, 2.0)):.0%} of the balance each (risk factor {RISK_FACTOR:g}; "
+         f"never under ${MIN_STAKE:g}); {how_priced}"],
     ]
     out = pd.DataFrame(rows, columns=["Section", "Item", "Value", "Detail"])
     if len(acct):
