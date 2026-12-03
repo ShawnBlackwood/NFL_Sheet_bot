@@ -14,7 +14,7 @@ import pandas as pd
 import odds
 import publish
 from config import CURRENT_SEASON, MEMORY, OUTPUT, PROCESSED, RAW, SPREADSHEET_ID, STATS
-from core import gsheets, styling
+from core import calibrate, gsheets, styling
 import core.feedback as feedback
 import core.slips as core_slips
 from core.market import blend, clv_table, load_rule, read_weight, tune_rule, weight
@@ -345,7 +345,7 @@ def run_picker(proj, dists, inbox, stamp, log):
 styling.configure(
     tab_colors={**{t: styling.rgb(0.16, 0.45, 0.82) for t in ("Best Bets", "Games vs Polymarket", "Book Lines", "Picker Slips")},
                 **{t: styling.rgb(0.93, 0.55, 0.13) for t in ("Game Predictions", "Player Projections", "Prop Ladders")},
-                **{t: styling.rgb(0.45, 0.47, 0.52) for t in ("Overview", "Backtest", "Prop Accuracy", "Accuracy by Division", "Accuracy by Type", "Model Comparison", "CLV Report", "Picker Feedback")}},
+                **{t: styling.rgb(0.45, 0.47, 0.52) for t in ("Overview", "Backtest", "Prop Accuracy", "Accuracy by Division", "Accuracy by Type", "Model Comparison", "CLV Report", "Picker Feedback", "Learning")}},
     frozen_cols={"Player Projections": 1, "Prop Ladders": 1, "Book Lines": 1, "Games vs Polymarket": 1, "Game Predictions": 3, "Picker Slips": 2, "Picker Account": 2,
                  "Picker Legs": 1})
 
@@ -354,11 +354,24 @@ def publish_sheet(tabs):
     sh = gsheets.open_sheet(SPREADSHEET_ID)
     write_picker_tabs(sh, tabs, INBOX_TAB, INBOX_COLS, SLIPS_TAB, list(STATS.values()))
     order = ["Overview", "Best Bets", "Games vs Polymarket", "Book Lines", "Game Predictions", "Player Projections", "Prop Ladders", SLIPS_TAB, ACCOUNT_TAB, LEGS_TAB,
-             ACCURACY_TAB, "Accuracy by Type", "Accuracy by Division", "CLV Report", "Picker Feedback", "Backtest", "Model Comparison", INBOX_TAB]
+             ACCURACY_TAB, "Accuracy by Type", "Accuracy by Division", "CLV Report", "Picker Feedback", "Learning", "Backtest", "Model Comparison", INBOX_TAB]
     ids = {ws.title: ws.id for ws in sh.worksheets()}
     sh.batch_update({"requests": [{"updateSheetProperties": {"properties": {"sheetId": ids[n], "index": i}, "fields": "index"}}
                                   for i, n in enumerate(order) if n in ids]})
     print("Sheets: updated", ", ".join(tabs))
+
+
+def learn(gl):
+    """The confidence scale of the bot's goal-total chances, fitted on every graded game's over/under at the Polymarket-style lines
+    (expected goals vs the final); markets.edges uses it on the totals from the next run."""
+    from games import total_over
+    p, y = [], []
+    t = gl[gl.act_home.notna() & gl.exp_home.notna()] if "exp_home" in gl and "act_home" in gl else []
+    for r in (t[["exp_home", "exp_away", "act_home", "act_away"]].astype(float).itertuples() if len(t) else []):
+        for line in (5.5, 6.5):
+            p.append(float(total_over(r.exp_home, r.exp_away, line)))
+            y.append(float(r.act_home + r.act_away > line))
+    return calibrate.learn(MEMORY / "calibration.json", {"total goals": (p, y)})
 
 
 def main():
@@ -372,6 +385,7 @@ def main():
     g = gl[gl.result_home_win.notna() & gl.p_home0.notna() & gl.market_home0.notna()]
     w = weight(MEMORY / "market_weight.json", g.p_home0.astype(float), g.market_home0.astype(float), g.result_home_win.astype(float))
     print(f"Learner: market weight {w:.2f} (graded games with a Polymarket price: {len(g)})")
+    cal = learn(gl)
     configured = gsheets.sheets_configured(SPREADSHEET_ID)
     if configured:
         inbox = gsheets.read_tab(gsheets.open_sheet(SPREADSHEET_ID), INBOX_TAB)
@@ -380,7 +394,8 @@ def main():
         inbox = load_csv(LOCAL_INBOX, INBOX_COLS)
     slips, ledger, legs = run_picker(proj, dists, inbox, stamp, log)
     tabs = {**analysis, SLIPS_TAB: slips_tab(slips), ACCOUNT_TAB: account_tab(slips, ledger), LEGS_TAB: legs_tab(legs),
-            ACCURACY_TAB: accuracy_tab(log, gl), "Accuracy by Type": type_tab(log, gl), "Accuracy by Division": division_tab(log, gl), "CLV Report": clv_tab(gl), "Picker Feedback": feedback.tab(feedback.load(FEEDBACK_FILE))}
+            ACCURACY_TAB: accuracy_tab(log, gl), "Accuracy by Type": type_tab(log, gl), "Accuracy by Division": division_tab(log, gl), "CLV Report": clv_tab(gl), "Picker Feedback": feedback.tab(feedback.load(FEEDBACK_FILE)),
+            "Learning": calibrate.tab(cal, [calibrate.weight_row("Polymarket moneylines", MEMORY / "market_weight.json")])}
     for name, df in tabs.items():
         df.to_csv(OUTPUT / f"{name.lower().replace(' ', '_')}.csv", index=False)
     if configured:

@@ -32,7 +32,11 @@ def edges(league, full: pd.DataFrame) -> pd.DataFrame:
     fetched, events = load_snapshot(RAW / f"polymarket_{league}.json.gz")
     if not events or full.empty:
         return pd.DataFrame()
-    w = read_weight(MEMORY / "market_weight.json")
+    # how far to trust the bot over the market price, learned separately for each kind of market from graded games (live.py);
+    # spreads and totals fall back to the moneyline weight until they have their own history
+    w_ml = read_weight(MEMORY / "market_weight.json")
+    w_by = {"moneyline": w_ml, "spreads": read_weight(MEMORY / "market_weight_spread.json", w_ml),
+            "totals": read_weight(MEMORY / "market_weight_total.json", w_ml)}
     games = list(full.itertuples())
     now = datetime.now(timezone.utc)
     rows = []
@@ -78,7 +82,7 @@ def edges(league, full: pd.DataFrame) -> pd.DataFrame:
                 p0 = float(1 - norm.cdf((line - g.total) / g.sd_total))
                 sides = [(f"Total {line:g}: Over", p0, float(ask), mid), (f"Total {line:g}: Under", 1 - p0, float(1 - bid), 1 - mid)]
             for label, prob, price, mkt in sides:
-                adj = float(blend(prob, mkt, w))
+                adj = float(blend(prob, mkt, w_by[typ]))
                 per_game.setdefault(typ, []).append({
                     "Game": f"{g.away} at {g.home}", "Tip (CT)": start.astimezone(CT).strftime("%a %-I:%M %p"), "Market": label,
                     "Bot Chance %": round(100 * prob, 1), "Adjusted Chance %": round(100 * adj, 1), "Price ¢": round(100 * price, 1),

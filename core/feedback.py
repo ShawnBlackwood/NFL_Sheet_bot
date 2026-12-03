@@ -66,6 +66,13 @@ def adjust_leg(p: float, stat: str, side: str, fb: dict):
     return float(np.clip(p + g["adj"], 0.01, 0.99)), bool(g["muted"])
 
 
+def learned_over(p_over: float, stat: str, fb: dict) -> float:
+    """The chance of the over after the graded record's correction for the side the bot leans (the side its feedback was learned on)."""
+    side = "OVER" if p_over >= 0.5 else "UNDER"
+    p = adjust_leg(max(p_over, 1 - p_over), stat, side, fb)[0]
+    return p if side == "OVER" else 1 - p
+
+
 def tier_scales(fb: dict) -> dict:
     return {t: v["scale"] for t, v in fb.get("tiers", {}).items()}
 

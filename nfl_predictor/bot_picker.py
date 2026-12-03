@@ -93,7 +93,8 @@ def score_legs(dists: pd.DataFrame, inbox: pd.DataFrame, pp_margin: float, fb: d
 
     from bot_learner import state
     from core.market import DEFAULT_W, blend
-    w = state()["decisions"].get("market_weight", DEFAULT_W)
+    dec = state()["decisions"]
+    w = dec.get("market_weight_by_type", {}).get("Player Prop", dec.get("market_weight", DEFAULT_W))  # learned on graded prop prices
 
     def add(r, line, source, note=""):
         # Polymarket: same player, stat and side, at the nearest listed line (what a user would buy).

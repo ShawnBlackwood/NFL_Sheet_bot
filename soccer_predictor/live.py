@@ -13,10 +13,11 @@ import pandas as pd
 import collector
 import model
 from config import HORIZON_DAYS, LEAGUES, MEMORY, OUTPUT, SPREADSHEET_ID
-from core import gsheets
+from core import calibrate, gsheets
 from core.tz import CT
 
 LOG = MEMORY / "pred_log.csv.gz"
+CAL = MEMORY / "calibration.json"  # what graded picks taught the bot (core.calibrate)
 LOG_COLS = ["id", "league", "date", "home", "away", "xg_home", "xg_away", "spread_pick", "spread_p", "tt_pick", "tt_p",
             "first_logged", "last_logged", "hs", "as_", "spread_hit", "tt_hit"]
 pct = lambda x: round(100 * float(x), 1) if x == x else ""
@@ -32,6 +33,7 @@ def predict(m, now):
     m["date"] = pd.to_datetime(m.date, utc=True)
     up = m[(m.state == "pre") & (m.date > now) & (m.date < now + pd.Timedelta(days=HORIZON_DAYS))].sort_values("date")
     out = []
+    cal = calibrate.load(CAL)
     for lg in LEAGUES:
         games = up[up.league == lg]
         if games.empty:
@@ -41,14 +43,42 @@ def predict(m, now):
             continue
         for r in games.itertuples():
             lh, la = lam(r.home, r.away)
-            p = model.probs(lh, la)
+            raw = model.probs(lh, la)
+            p = learned(raw, cal)  # shown and picked from: the raw chances corrected by what graded picks taught the bot
             sk, sp = model.pick(p, "spread")
             tk, tp = model.pick(p, "tt")
             ou = r.ou if r.ou == r.ou and r.ou else None
-            p_over = (1 - model.poisson.cdf(int(np.floor(ou)), lh + la)) if ou else None
+            p_over = calibrate.apply(1 - model.poisson.cdf(int(np.floor(ou)), lh + la), cal, "total goals") if ou else None
+            # the log keeps the raw chance of each pick, so the learner always fits the model's own numbers
             out.append(dict(id=r.id, league=lg, date=r.date, home=r.home, away=r.away, xg_home=lh, xg_away=la, p=p,
-                            spread_pick=sk, spread_p=sp, tt_pick=tk, tt_p=tp, ou=ou, p_over=p_over, book=r.details))
+                            spread_pick=sk, spread_p=raw[sk] if sk else sp, spread_p_shown=sp,
+                            tt_pick=tk, tt_p=raw[tk] if tk else tp, tt_p_shown=tp, ou=ou, p_over=p_over, book=r.details))
     return out
+
+
+def learned(raw, cal):
+    """Spread and team-total chances corrected by the learned confidence scale of each kind (home and away sides stay complements)."""
+    p = dict(raw)
+    for k, v in raw.items():
+        parts = k.split()
+        if len(parts) == 2 and parts[0] in ("home", "away"):
+            p[k] = calibrate.apply(v, cal, "spread" if parts[1][0] in "+-" else "team total")
+    return p
+
+
+def learn(log, bt_raw):
+    """Fit the confidence scale of each kind of pick on every graded one, back-test and live (raw chances), for the next run."""
+    hit = lambda x: x.map(lambda v: np.nan if pd.isna(v) else float(str(v) in ("True", "1.0", "1")))  # noqa: E731
+    g = log[log.hs.notna()]
+    frames = [bt_raw.assign(src="bt")] + ([g.assign(src="live")] if len(g) else [])
+    d = pd.concat(frames, ignore_index=True)
+    for c in ("xg_home", "xg_away", "hs", "as_", "spread_p", "tt_p"):
+        d[c] = pd.to_numeric(d[c], errors="coerce")
+    xg, act = d.xg_home + d.xg_away, d.hs + d.as_
+    p_over = pd.Series(1 - model.poisson.cdf(2, xg), index=d.index)
+    groups = {"spread": (d.spread_p, hit(d.spread_hit)), "team total": (d.tt_p, hit(d.tt_hit)),
+              "total goals": (p_over, np.where(act.isna(), np.nan, (act > 2.5).astype(float)))}
+    return calibrate.learn(CAL, groups)
 
 
 def league_tab(preds):
@@ -69,11 +99,30 @@ def league_tab(preds):
             "Book Total": x["ou"] or "", "Over Book Total %": pct(x["p_over"]) if x["p_over"] is not None else "",
             "Book Favourite": x["book"] if isinstance(x["book"], str) else "",
             "Spread Pick": model.label(x["spread_pick"], h, a) if x["spread_pick"] else "",
-            "Spread Pick %": pct(x["spread_p"]),
+            "Spread Pick %": pct(x["spread_p_shown"]),
             "Team Total Pick": model.label(x["tt_pick"], h, a) if x["tt_pick"] else "",
-            "Team Total Pick %": pct(x["tt_p"]),
+            "Team Total Pick %": pct(x["tt_p_shown"]),
         })
     return pd.DataFrame(rows)
+
+
+def best_bets_tab(preds, now, days=3, top=30):
+    """The strongest model picks (learned chances) across every league in the next few days: kickoff order, best first within a slot.
+    Soccer has no live price feed here, so these are the model's own picks, not edges against a market."""
+    soon = now + pd.Timedelta(days=days)
+    rows = []
+    for x in preds:
+        if not (now < x["date"] <= soon):
+            continue
+        for kind, key, pr in (("Spread (goal line)", x["spread_pick"], x["spread_p_shown"]), ("Team total", x["tt_pick"], x["tt_p_shown"])):
+            if key:
+                rows.append({"_t": x["date"], "Tip (CT)": kickoff(x["date"]), "Pick": model.label(key, x["home"], x["away"]),
+                             "Type": kind, "Chance %": pct(pr), "League": LEAGUES[x["league"]], "Match": f"{x['away']} at {x['home']}",
+                             "Fair Price ¢": round(100 * pr, 1)})
+    if not rows:
+        return pd.DataFrame({"Note": [f"No picks in the next {days} days."]})
+    d = pd.DataFrame(rows).nlargest(top, "Chance %")
+    return d.sort_values(["_t", "Chance %"], ascending=[True, False]).drop(columns="_t").reset_index(drop=True)
 
 
 def update_log(preds, m, now):
@@ -218,6 +267,7 @@ def main():
     bt_raw = backtest_rows(m)
     bt = backtest_tab(bt_raw)
     tabs["Overview"] = overview(now, preds, bt)
+    tabs["Best Bets"] = best_bets_tab(preds, now)
     for lg, name in LEAGUES.items():
         df = league_tab([x for x in preds if x["league"] == lg])
         if not len(df):
@@ -225,6 +275,8 @@ def main():
         tabs[name] = df
     tabs["Prediction Accuracy"], tabs["Results"] = accuracy_tabs(log)
     tabs["Accuracy by Type"] = type_tab(log, bt_raw)
+    cal = learn(log, bt_raw)
+    tabs["Learning"] = calibrate.tab(cal)
     tabs["Backtest"] = bt
     for n, df in tabs.items():
         df.to_csv(OUTPUT / f"{n.replace(' ', '_').lower()}.csv", index=False)
