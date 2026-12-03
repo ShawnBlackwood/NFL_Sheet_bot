@@ -68,6 +68,8 @@ def backtest_tab(bt):
     return pd.DataFrame({"Stat": bt.stat, "Used": bt.source, "Learner": bt.method, "Games": bt.games,
                          "Avg Miss (model)": bt.mae_model.round(3), "Avg Miss (recent avg)": bt.mae_recent_average.round(3),
                          "Better by %": bt.gain_pct.round(1), "Inside 80% Range": (100 * bt.inside_80pct_range).round(0),
+                         "Style Matchup Added %": bt.matchup_gain_pct.round(2) if "matchup_gain_pct" in bt else None,
+                         "Style Matchup Used": bt.matchup_used.map({True: "Yes", False: "No"}) if "matchup_used" in bt else None,
                          "Confident Picks (58%+)": bt.confident_picks, "Confident Hit Rate %": (100 * bt.confident_hit_rate).round(1)})
 
 
@@ -95,6 +97,13 @@ def projections_tab(proj, dists):
     cols = {"Player": proj.name, "Team": proj.team, "Opp": proj.opp, "Date": proj.date, "Home": proj.home.map({1: "Home", 0: "Away"}),
             "Pos": proj.pos, "TOI (recent)": proj.form_toi.round(1), "Rest": np.where(proj.b2b == 1, "Back-to-back", ""),
             "Injury": proj.injury if "injury" in proj else ""}
+    names = {"sog": "shots", "pts": "pts", "goals": "goals", "ast": "ast", "hits": "hits", "blk": "blocks"}
+    cut = {"sog": 0.3, "hits": 0.3, "blk": 0.3}
+
+    def matchup(r):  # how tonight's opponent has treated this role vs those players' own norms (shown when the effect is notable)
+        bits = [f"{names[s]} {r[f'mu_{s}']:+.2f}" for s in names if abs(r.get(f"mu_{s}", 0) or 0) >= cut.get(s, 0.08)]
+        return f"{r.opp} vs {r.role}s: " + ", ".join(bits) if bits and r.get("role") not in (None, "goalie") else ""
+    cols["Matchup"] = proj.apply(matchup, axis=1).values if "role" in proj else ""
     out = pd.DataFrame(cols)
     tip = proj.game_id.astype(str).map({g["game_id"]: g["start_utc"] for g in json.loads((RAW / "upcoming.json").read_text())})
     out.insert(4, "Tip (CT)", [tip_label(t) for t in tip])

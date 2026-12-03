@@ -20,7 +20,7 @@ from config import MEMORY, PROCESSED
 
 FILES = ("backtest.csv", "mc_backtest.csv", "team_backtest.csv", "dists.pkl")
 SAVED = MEMORY / "backtest"
-REQUIRED = ("method", "mae_xgb", "mae_recent_average")
+REQUIRED = ("method", "mae_xgb", "mae_recent_average", "matchup_gain_pct")
 
 if __name__ == "__main__":
     warnings.filterwarnings("ignore")
