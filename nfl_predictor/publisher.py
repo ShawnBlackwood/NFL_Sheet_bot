@@ -501,7 +501,7 @@ def overview_tab(report, manifest, week, prop_log):
                          "kickoff, then graded. A table: rows are colour coded by risk. The same slip is played on PrizePicks "
                          "(Power/Flex), Underdog (Standard/Insured, only when its payouts make it profitable on average) "
                          "and Polymarket (as single contracts)."],
-        ["Picker Account", "Three simulated accounts (PrizePicks, Underdog and Polymarket) starting at $100: balance, profit and loss, "
+        ["Picker Account", "Three simulated accounts (PrizePicks, Underdog and Polymarket), reset to $10 on Dec 3, 2026: balance, profit and loss, "
                            "ROI, losses, largest drop, results by risk level, and the full ledger"],
         ["Lines Inbox", "Paste your PrizePicks board here (Player / Stat / Line). The Picker scores every line and builds "
                         "slips from them; if it is empty it uses the Suggested Picks lines. The bot never overwrites it."],

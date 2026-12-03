@@ -24,7 +24,7 @@ jobs:
     env:
       NBA_MEMORY_DIR: ${{ github.workspace }}/model-memory
       NBA_SPREADSHEET_ID: ${{ vars.NBA_SPREADSHEET_ID || '1kOyZuFEC84Ed3kIoeutvJZknbcl0TuANyQS0ZUj3sB4' }}
-      PICKER_BANKROLL: ${{ vars.PICKER_BANKROLL || '100' }}
+      PICKER_BANKROLL: '10'
       PICKER_RISK_FACTOR: ${{ vars.PICKER_RISK_FACTOR || '1' }}   # how hard the Picker stakes (0.25-3)
     defaults:
       run:

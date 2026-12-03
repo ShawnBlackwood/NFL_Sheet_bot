@@ -10,7 +10,8 @@ import pandas as pd
 
 REPO = str(pathlib.Path(__file__).resolve().parents[1])
 OUT = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else ".")
-START = 100.0  # every simulated account starts with $100
+START = 10.0  # every simulated account was reset to $10 ...
+RESET_AT = "2026-12-03 15:00"  # ... at this time (UTC); slips placed before it are left out of the accounts
 
 
 FETCHED = set()
@@ -135,6 +136,8 @@ acc["date"] = acc.groupby(["series", "period"]).date.transform("min")
 accts = []
 for bot in ["nfl", "nba", "nhl"]:
     sl = mem(bot, "picker_slips.csv.gz")
+    if len(sl):
+        sl = sl[sl.placed_at.astype(object).where(sl.placed_at.notna(), "").astype(str) >= RESET_AT]
     for plat, st, pay in [("PrizePicks", "pp_stake", "pp_payout"), ("Underdog", "ud_stake", "ud_payout"), ("Polymarket", "pm_cost", "pm_payout")]:
         settled = sl[sl.status == "settled"]
         open_ = sl[sl.status == "placed"]
@@ -144,7 +147,7 @@ for bot in ["nfl", "nba", "nhl"]:
                       "slips_settled": int((settled[st].fillna(0) > 0).sum()), "staked": round(staked, 2), "paid_out": round(paid, 2),
                       "profit": round(paid - staked, 2), "open_stakes": round(open_stakes, 2),
                       "balance": round(START + paid - staked - open_stakes, 2),
-                      "first_bet": str(sl.placed_at.dropna().min())[:10] if sl.placed_at.notna().any() else ""})
+                      "first_bet": str(sl.placed_at.dropna().min())[:10] if len(sl) and sl.placed_at.notna().any() else ""})
 accts = pd.DataFrame(accts)
 
 # What each bot has learned: every setting its graded record has moved, and how far

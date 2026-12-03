@@ -19,7 +19,7 @@ Each run:
                    bought at the asking price (legs without a market are not available)
   5. Grade finished slips from the box score and settle both accounts.
 
-Accounts start at $PICKER_BANKROLL (default $100, allowed $50-$100).
+Accounts start at $PICKER_BANKROLL (default $10, allowed $5-$100), counted from core.slips.RESET_AT.
 """
 from datetime import datetime, timezone
 
