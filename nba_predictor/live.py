@@ -14,9 +14,10 @@ import numpy as np
 import pandas as pd
 
 import props
+import upsets
 import publish
 from config import CURRENT_SEASON, MEMORY, OUTPUT, PROCESSED, RAW, SPREADSHEET_ID, STATS
-from core import gsheets, styling
+from core import gsheets, styling, upset
 import core.feedback as feedback
 import core.slips as core_slips
 from core.market import MAX_BOOK_SPREAD, bet_ok, blend, clv_table, load_rule, read_weight, real_book, tune_rule, weight
@@ -370,7 +371,7 @@ def publish_sheet(analysis, picker_tabs):
     sh = gsheets.open_sheet(SPREADSHEET_ID)
     tabs = {**analysis, **picker_tabs}
     write_picker_tabs(sh, tabs, INBOX_TAB, INBOX_COLS, SLIPS_TAB, list(STATS.values()))
-    order = ["Overview", "Best Bets", "Props vs Polymarket", "Likely Overs", "Player Projections", "Games", SLIPS_TAB, ACCOUNT_TAB, LEGS_TAB,
+    order = ["Overview", "Best Bets", "Upset Watch", "Props vs Polymarket", "Likely Overs", "Player Projections", "Games", SLIPS_TAB, ACCOUNT_TAB, LEGS_TAB,
              ACCURACY_TAB, "Accuracy by Type", "Accuracy by Division", "CLV Report", "Picker Feedback", "Backtest", "Model Comparison", INBOX_TAB]
     ids = {ws.title: ws.id for ws in sh.worksheets()}
     sh.batch_update({"requests": [{"updateSheetProperties": {"properties": {"sheetId": ids[n], "index": i},
@@ -401,7 +402,8 @@ def main():
         inbox = load_csv(LOCAL_INBOX, INBOX_COLS)
     slips, ledger, legs = run_picker(proj, dists, injuries, inbox, stamp, log)
     picker = {SLIPS_TAB: slips_tab(slips), ACCOUNT_TAB: account_tab(slips, ledger), LEGS_TAB: legs_tab(legs),
-              ACCURACY_TAB: accuracy_tab(log), "Accuracy by Type": type_tab(log), "Accuracy by Division": division_tab(log), "CLV Report": clv_tab(log), "Picker Feedback": feedback.tab(feedback.load(FEEDBACK_FILE))}
+              ACCURACY_TAB: accuracy_tab(log), "Accuracy by Type": type_tab(log), "Accuracy by Division": division_tab(log), "CLV Report": clv_tab(log), "Picker Feedback": feedback.tab(feedback.load(FEEDBACK_FILE)),
+              "Upset Watch": upset.safe(upsets.build, stamp)}
     for name, df in {**analysis, **picker}.items():
         df.to_csv(OUTPUT / f"{name.lower().replace(' ', '_')}.csv", index=False)
     if configured:
