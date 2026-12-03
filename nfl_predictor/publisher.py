@@ -118,7 +118,13 @@ def edges_tab(edges):
     if edges.empty:
         return pd.DataFrame({"Note": ["No Polymarket data this run"]})
     edges = edges.assign(spread=pair_spread(edges.market_id, edges.price))
-    edges["bet"] = bet_verdict(edges.model_prob, edges.price, edges.spread)  # the same bet rule as the NBA, NHL and college bots
+    # the same bet rule as the NBA, NHL and college bots: judged on the chance anchored by each market kind's learned weight
+    import bot_learner
+    from core.market import blend, load_rule
+    dec = bot_learner.state()["decisions"]
+    load_rule(bot_learner.MEMORY / "bet_rule.json")
+    w = edges.type.map(dec.get("market_weight_by_type", {})).fillna(dec.get("market_weight", 0.35)).astype(float)
+    edges["bet"] = bet_verdict(edges.model_prob, edges.price, edges.spread, blend(edges.model_prob, edges.price, w))
     e = edges[edges.edge >= 0.01]  # at least 1 point of edge
     e = pd.concat([e[e.type != "Player Prop"].head(60), e[e.type == "Player Prop"].head(30)])
     # Games in kickoff order; within a kickoff, sides that pass the bet rule first, then biggest edge.

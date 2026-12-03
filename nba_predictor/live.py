@@ -14,9 +14,10 @@ import numpy as np
 import pandas as pd
 
 import props
+import upsets
 import publish
 from config import CURRENT_SEASON, MEMORY, OUTPUT, PROCESSED, RAW, SPREADSHEET_ID, STATS
-from core import gsheets, styling
+from core import gsheets, styling, upset
 import core.feedback as feedback
 import core.slips as core_slips
 from core.market import MAX_BOOK_SPREAD, bet_ok, blend, clv_table, load_rule, read_weight, real_book, tune_rule, weight
@@ -243,6 +244,7 @@ def score_legs(proj, dists, inbox, tips, injuries, fb=None) -> pd.DataFrame:
         # Slips multiply leg chances, so overconfidence compounds: anchor each leg to the market (or to an even line).
         mid = (pm_row.over_price + 1 - pm_row.under_price) / 2 if pm_row is not None else 0.5
         p_over = float(blend(p_over, mid, w))
+        adj_over = p_over  # anchored: the bet rule judges the edge on this
         pick = "OVER" if p_over >= 0.5 else "UNDER"
         p_fb, muted = feedback.adjust_leg(max(p_over, 1 - p_over), stat, pick, fb or {})  # what graded results say about this stat and side
         if muted:
@@ -251,7 +253,8 @@ def score_legs(proj, dists, inbox, tips, injuries, fb=None) -> pd.DataFrame:
         price, pm_bet = np.nan, False
         if pm_row is not None:
             price = pm_row.over_price if pick == "OVER" else pm_row.under_price
-            pm_bet = bool(bet_ok(raw_over if pick == "OVER" else 1 - raw_over, price, pm_row.over_price + pm_row.under_price - 1))  # Polymarket stake only inside the bet rule
+            pm_bet = bool(bet_ok(raw_over if pick == "OVER" else 1 - raw_over, price, pm_row.over_price + pm_row.under_price - 1,
+                                p_adj=adj_over if pick == "OVER" else 1 - adj_over))  # Polymarket stake only inside the bet rule
         rows.append({"game_id": str(p.game_id), "kickoff": tips.get(str(p.game_id), p.date + " 19:00"),
                      "player_id": p.player_id, "player": p.player, "team": p.team, "opp": p.opp, "stat": stat,
                      "line": float(line), "pick": pick, "p": max(p_over, 1 - p_over), "projection": float(p[stat]),
@@ -370,7 +373,7 @@ def publish_sheet(analysis, picker_tabs):
     sh = gsheets.open_sheet(SPREADSHEET_ID)
     tabs = {**analysis, **picker_tabs}
     write_picker_tabs(sh, tabs, INBOX_TAB, INBOX_COLS, SLIPS_TAB, list(STATS.values()))
-    order = ["Overview", "Best Bets", "Props vs Polymarket", "Likely Overs", "Player Projections", "Games", SLIPS_TAB, ACCOUNT_TAB, LEGS_TAB,
+    order = ["Overview", "Best Bets", "Upset Watch", "Props vs Polymarket", "Likely Overs", "Player Projections", "Games", SLIPS_TAB, ACCOUNT_TAB, LEGS_TAB,
              ACCURACY_TAB, "Accuracy by Type", "Accuracy by Division", "CLV Report", "Picker Feedback", "Backtest", "Model Comparison", INBOX_TAB]
     ids = {ws.title: ws.id for ws in sh.worksheets()}
     sh.batch_update({"requests": [{"updateSheetProperties": {"properties": {"sheetId": ids[n], "index": i},
@@ -384,10 +387,13 @@ def main():
     analysis, proj, dists, injuries = publish.build_tabs()
     log = grade(log_predictions(proj, dists, stamp))
     g = log[log.result.isin(["OVER", "UNDER"]) & log.p_over0.notna() & log.over_price0.notna() & log.under_price0.notna()]
+    g = g.sort_values("first_logged", kind="stable")  # the tuner checks itself on the newest bets
     o, u = g.over_price0.astype(float), g.under_price0.astype(float)
     take = (g.p_over0 - o) >= ((1 - g.p_over0) - u)
+    adj_over = blend(g.p_over0, (o + 1 - u) / 2, read_weight(MEMORY / "market_weight.json"))  # anchored to the book's midpoint
     tune_rule(MEMORY / "bet_rule.json", np.where(take, g.p_over0, 1 - g.p_over0), np.where(take, o, u),
-              np.where(take, g.result == "OVER", g.result == "UNDER").astype(float), (o + u - 1).values)
+              np.where(take, g.result == "OVER", g.result == "UNDER").astype(float), (o + u - 1).values,
+              p_adj=np.where(take, adj_over, 1 - adj_over))
     log.to_csv(LOG_FILE, index=False, compression="gzip")
     pm, pk, y = market_inputs(log)
     w = weight(MEMORY / "market_weight.json", pm, pk, y)  # how far to trust the bot against the market (fitted, cautious)
@@ -401,7 +407,8 @@ def main():
         inbox = load_csv(LOCAL_INBOX, INBOX_COLS)
     slips, ledger, legs = run_picker(proj, dists, injuries, inbox, stamp, log)
     picker = {SLIPS_TAB: slips_tab(slips), ACCOUNT_TAB: account_tab(slips, ledger), LEGS_TAB: legs_tab(legs),
-              ACCURACY_TAB: accuracy_tab(log), "Accuracy by Type": type_tab(log), "Accuracy by Division": division_tab(log), "CLV Report": clv_tab(log), "Picker Feedback": feedback.tab(feedback.load(FEEDBACK_FILE))}
+              ACCURACY_TAB: accuracy_tab(log), "Accuracy by Type": type_tab(log), "Accuracy by Division": division_tab(log), "CLV Report": clv_tab(log), "Picker Feedback": feedback.tab(feedback.load(FEEDBACK_FILE)),
+              "Upset Watch": upset.safe(upsets.build, stamp)}
     for name, df in {**analysis, **picker}.items():
         df.to_csv(OUTPUT / f"{name.lower().replace(' ', '_')}.csv", index=False)
     if configured:

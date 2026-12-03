@@ -11,6 +11,7 @@ import games
 import markets
 import model
 from core.tz import CT, tip_label
+import core.market as market
 from core.market import best_bets_tab
 import odds
 from config import GOALIE_STATS, OUTPUT, PROCESSED, RAW, STATS
@@ -170,7 +171,7 @@ def build_tabs():
     e_tab = edges.drop(columns=["game_id", "tip_utc"]) if len(edges) else pd.DataFrame(
         {"Note": ["No live Polymarket NHL prices matched an upcoming game right now."]})
     snap = odds.load() if odds.configured() else None
-    best = best_bets_tab(edges, lambda e: e.Game + " · " + e.Market, 3000, "Nothing passes the bet rule right now (a 6-12 point gap between the bot and the price, a price of 15-75 cents and a real two-sided book). Check back after the next run.")
+    best = best_bets_tab(edges, lambda e: e.Game + " · " + e.Market, 3000, market.rule_note())
     tabs = {"Overview": overview_tab(bt, mc, team), "Best Bets": best, "Games vs Polymarket": e_tab,
             "Book Lines": odds.book_lines_tab(snap, proj, Chances(proj, dists)),
             "Game Predictions": game_predictions_tab(pred), "Player Projections": projections_tab(proj, dists),
