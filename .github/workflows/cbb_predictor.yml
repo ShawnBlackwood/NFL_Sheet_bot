@@ -23,6 +23,7 @@ jobs:
     timeout-minutes: 30
     env:
       CBB_MEMORY_DIR: ${{ github.workspace }}/model-memory
+      PICKER_RISK_FACTOR: '2'   # how hard the Bet Account stakes (0.25-3)
       CBB_SPREADSHEET_ID: ${{ vars.CBB_SPREADSHEET_ID || '1fJlLFCvRAYqsyBfKhJpy8Ypssqbqz4qKpBN4co_YGws' }}
     defaults:
       run:

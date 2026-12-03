@@ -22,6 +22,7 @@ jobs:
     timeout-minutes: 60
     env:
       SOCCER_MEMORY_DIR: ${{ github.workspace }}/model-memory
+      PICKER_RISK_FACTOR: '2'   # how hard the Bet Account stakes (0.25-3)
       SOCCER_SPREADSHEET_ID: ${{ vars.SOCCER_SPREADSHEET_ID || '1CfwaWGIpANnEff-rytZwAZFGgJ9UIWp-fWAp3VuYfUs' }}
     defaults:
       run:

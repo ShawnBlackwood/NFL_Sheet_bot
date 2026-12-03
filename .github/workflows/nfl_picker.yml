@@ -30,7 +30,7 @@ jobs:
     env:
       NFL_MEMORY_DIR: ${{ github.workspace }}/model-memory
       PICKER_BANKROLL: '10'
-      PICKER_RISK_FACTOR: ${{ vars.PICKER_RISK_FACTOR || '1' }}   # how hard the Picker stakes (0.25-3)
+      PICKER_RISK_FACTOR: '2'   # how hard the Picker stakes (0.25-3)
     defaults:
       run:
         working-directory: nfl_predictor
