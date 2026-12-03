@@ -75,11 +75,20 @@ def clean(df) -> list[list]:
     return [[cell(v) for v in row] for row in df.astype(object).values.tolist()]
 
 
+# Tabs that were renamed: the old tab is renamed in place (same tab id, so links to it keep working) instead of left behind.
+RENAMED = {"Upset Watch": "Sink or Swim Upsets", "Player Watch": "Sink or Swim Players"}
+
+
 def write_tabs(sh, tabs: dict):
     """Write DataFrames to a Google Sheet, one tab each (created if missing), with the shared styling. Values are replaced in a few
     batched calls; nothing else in the sheet is touched."""
     from core import styling as S
     existing = {ws.title: ws for ws in sh.worksheets()}
+    moves = [{"updateSheetProperties": {"properties": {"sheetId": existing[old].id, "title": new}, "fields": "title"}}
+             for old, new in RENAMED.items() if old in existing and new not in existing and new in tabs]
+    if moves:
+        sh.batch_update({"requests": moves})
+        existing = {ws.title: ws for ws in sh.worksheets()}
     new = [n for n in tabs if n not in existing]
     if new:
         sh.batch_update({"requests": [{"addSheet": {"properties": {"title": n}}} for n in new]})

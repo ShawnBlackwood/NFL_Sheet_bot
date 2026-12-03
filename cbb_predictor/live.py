@@ -339,7 +339,7 @@ styling.configure(
                 **{t: styling.rgb(0.93, 0.55, 0.13) for t in ("CBB Halves", "WCBB Quarters & Halves")},
                 **{t: styling.rgb(0.45, 0.47, 0.52) for t in ("Overview", "Backtest", "Prediction Accuracy", "Accuracy by Type", "Accuracy by Conference", "CLV Report", "Learning")}},
     frozen_cols={"CBB Full Game": 4, "WCBB Full Game": 4, "CBB Halves": 3, "WCBB Quarters & Halves": 3, "Games vs Polymarket": 3})
-ORDER = ["Overview", "Upset Watch", "CBB Best Bets", "CBB Full Game", "CBB Halves", "WCBB Best Bets", "WCBB Full Game", "WCBB Quarters & Halves", "Games vs Polymarket", "Prediction Accuracy",
+ORDER = ["Overview", "Sink or Swim Upsets", "CBB Best Bets", "CBB Full Game", "CBB Halves", "WCBB Best Bets", "WCBB Full Game", "WCBB Quarters & Halves", "Games vs Polymarket", "Prediction Accuracy",
          "Accuracy by Type", "Accuracy by Conference", "CLV Report", "Learning", "Backtest"]
 
 
@@ -399,7 +399,7 @@ def main():
             "WCBB Full Game": game_tab(pred, "wcbb"), "WCBB Quarters & Halves": segment_tab(pred, "wcbb"),
             "CBB Best Bets": league_bets_tab(edges_all, "CBB"), "WCBB Best Bets": wcbb_bets_tab(edges_all, pred),
             "Games vs Polymarket": e_tab, "Prediction Accuracy": accuracy_tab(log), "Accuracy by Type": type_tab(log, sides), "Accuracy by Conference": conference_tab(log), "CLV Report": clv_tab(log),
-            "Learning": learning_tab(cal), "Backtest": bt, "Upset Watch": upset.safe(upsets.build, stamp)}
+            "Learning": learning_tab(cal), "Backtest": bt, "Sink or Swim Upsets": upset.safe(upsets.build, stamp)}
     for name, df in tabs.items():
         df.to_csv(OUTPUT / f"{name.lower().replace(' ', '_').replace('&', 'and')}.csv", index=False)
     if gsheets.sheets_configured(SPREADSHEET_ID):
