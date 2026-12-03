@@ -201,6 +201,29 @@ def accuracy_tab(log) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def conference_tab(log) -> pd.DataFrame:
+    """Full-game winners right % (and margin miss), men's and women's, by conference tier (FBS Power / Group of 5 / FCS and other
+    Division I, from each conference's football level) and by conference. A game counts for both teams' groups."""
+    from core import divisions
+    from config import CURRENT_SEASON
+    g = log[(log.segment == "Full Game") & log.act_margin.notna() & (log.act_margin != 0)].copy()
+    if g.empty:
+        return pd.DataFrame({"Note": ["Nothing graded yet."]})
+    g["right"] = ((g.p_home0 > 0.5) == (g.act_margin > 0)).astype(float)
+    g["conf"] = np.maximum(g.p_home0, 1 - g.p_home0)
+    parts = []
+    for lg in LEAGUES:
+        conf_of = divisions.college_conferences(LEAGUES[lg]["espn"], CURRENT_SEASON)
+        if not conf_of:
+            print(f"Conference tab: could not load {lg} conferences")
+            continue
+        t = divisions.table(g[g.league == lg], ["home", "away"], {f"{LEAGUES[lg]['label']} winners right": ("right", "conf")},
+                            divisions.college_groups(conf_of))
+        if "Note" not in t.columns:
+            parts.append(t)
+    return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame({"Note": ["Nothing graded yet."]})
+
+
 def clv_tab(log) -> pd.DataFrame:
     d = log[(log.segment == "Full Game") & log.market_home0.notna() & log.market_home.notna()]
     if d.empty:
@@ -219,10 +242,10 @@ def clv_tab(log) -> pd.DataFrame:
 styling.configure(
     tab_colors={**{t: styling.rgb(0.16, 0.45, 0.82) for t in ("CBB Best Bets", "WCBB Best Bets", "CBB Full Game", "WCBB Full Game", "Games vs Polymarket")},
                 **{t: styling.rgb(0.93, 0.55, 0.13) for t in ("CBB Halves", "WCBB Quarters & Halves")},
-                **{t: styling.rgb(0.45, 0.47, 0.52) for t in ("Overview", "Backtest", "Prediction Accuracy", "CLV Report")}},
+                **{t: styling.rgb(0.45, 0.47, 0.52) for t in ("Overview", "Backtest", "Prediction Accuracy", "Accuracy by Conference", "CLV Report")}},
     frozen_cols={"CBB Full Game": 4, "WCBB Full Game": 4, "CBB Halves": 3, "WCBB Quarters & Halves": 3, "Games vs Polymarket": 3})
 ORDER = ["Overview", "CBB Best Bets", "CBB Full Game", "CBB Halves", "WCBB Best Bets", "WCBB Full Game", "WCBB Quarters & Halves", "Games vs Polymarket", "Prediction Accuracy",
-         "CLV Report", "Backtest"]
+         "Accuracy by Conference", "CLV Report", "Backtest"]
 
 
 def main():
@@ -248,7 +271,7 @@ def main():
     tabs = {"Overview": overview_tab(bt), "CBB Full Game": game_tab(pred, "cbb"), "CBB Halves": segment_tab(pred, "cbb"),
             "WCBB Full Game": game_tab(pred, "wcbb"), "WCBB Quarters & Halves": segment_tab(pred, "wcbb"),
             "CBB Best Bets": league_bets_tab(edges_all, "CBB"), "WCBB Best Bets": wcbb_bets_tab(edges_all, pred),
-            "Games vs Polymarket": e_tab, "Prediction Accuracy": accuracy_tab(log), "CLV Report": clv_tab(log),
+            "Games vs Polymarket": e_tab, "Prediction Accuracy": accuracy_tab(log), "Accuracy by Conference": conference_tab(log), "CLV Report": clv_tab(log),
             "Backtest": bt}
     for name, df in tabs.items():
         df.to_csv(OUTPUT / f"{name.lower().replace(' ', '_').replace('&', 'and')}.csv", index=False)

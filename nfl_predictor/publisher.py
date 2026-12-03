@@ -39,7 +39,7 @@ STAT_COLUMNS = {  # Prop Board label -> player_games column (for grading)
 }
 TAB_ORDER = ["Overview", "Picker Slips", "Picker Account", "Lines Inbox", "Picker Legs", "Suggested Picks", "Picks Record", "Best Bets", "Game Predictions", "Polymarket Edges", PROJ_TAB, CHECKER_TAB, PROP_LOG_TAB,
              "Learning",
-             "Team Power", "Defense vs Position", "Injuries", "Model Accuracy", MODELS_TAB, LOG_TAB]
+             "Team Power", "Defense vs Position", "Injuries", "Model Accuracy", "Accuracy by Division", MODELS_TAB, LOG_TAB]
 PROJ_STATS = ["Pass Yards", "Pass TDs", "Pass Attempts", "Pass Completions", "Interceptions", "Pass+Rush Yds",
               "Rush Yards", "Rush Attempts", "Receptions", "Receiving Yards", "Targets", "Rush+Rec Yds", "Rush+Rec TDs"]
 
@@ -351,6 +351,34 @@ def accuracy_tab(report):
     for c in ["Model", "Benchmark", "Confident Hit Rate"]:
         df[c] = pd.to_numeric(df[c], errors="coerce").round(3)
     return df
+
+
+def division_tab():
+    """Game winners right % and Suggested Picks hit %, by conference and division (a game counts for both teams' groups)."""
+    from core import divisions
+    groups = divisions.pro_groups(divisions.NFL)
+    parts = []
+    gp = MEMORY / "game_predictions.csv.gz"
+    if gp.exists():
+        g = pd.read_csv(gp)
+        g = g[g.actual_margin.notna() & (g.actual_margin != 0) & (g.source == "live")].copy()
+        if len(g):
+            g["right"] = ((g.home_win_prob > 0.5) == (g.actual_margin > 0)).astype(float)
+            g["conf"] = np.maximum(g.home_win_prob, 1 - g.home_win_prob)
+            g["ats"] = np.where(g.vegas_spread.notna() & ((g.pred_margin - g.vegas_spread).abs() >= 0.5) & (g.actual_margin != g.vegas_spread),
+                                (np.sign(g.pred_margin - g.vegas_spread) == np.sign(g.actual_margin - g.vegas_spread)).astype(float), np.nan)
+            parts.append(divisions.table(g, ["home", "away"], {"Game winners right": ("right", "conf"),
+                                                               "Spread side right (bot vs Vegas line)": ("ats", None)}, groups))
+    sp = MEMORY / "suggested_picks.csv.gz"
+    if sp.exists():
+        s = pd.read_csv(sp)
+        s = s[s.result.isin(["HIT", "MISS"])].copy()
+        if len(s):
+            s["right"] = (s.result == "HIT").astype(float)
+            s["conf"] = s.lean_pct / 100
+            parts.append(divisions.table(s, ["team"], {"Suggested picks hit": ("right", "conf")}, groups))
+    parts = [p for p in parts if "Note" not in p.columns]
+    return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame({"Note": ["Nothing graded yet."]})
 
 
 def overview_tab(report, manifest, week, prop_log):
@@ -706,6 +734,7 @@ def build():
         "Defense vs Position": dvp_tab(dvp),
         "Injuries": injury_tab(inj),
         "Model Accuracy": accuracy_tab(report),
+        "Accuracy by Division": division_tab(),
         MODELS_TAB: models_tab(stat_models, learner_state["decisions"]["pp_margin"]),
         LOG_TAB: log,
     }

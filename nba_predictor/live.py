@@ -156,6 +156,22 @@ def accuracy_tab(log) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def division_tab(log) -> pd.DataFrame:
+    """Prop leans right %, by the player's conference and division."""
+    from core import divisions
+    g = log[log.result.isin(["OVER", "UNDER"])].copy()
+    if g.empty:
+        return pd.DataFrame({"Note": ["Nothing graded yet."]})
+    pg = pd.read_csv(PROCESSED / "player_games.csv", usecols=["game_id", "player_id", "team"], low_memory=False)
+    team = dict(zip(zip(pg.game_id.astype(str), pg.player_id.astype(str)), pg.team))
+    g["team"] = [team.get((str(a), str(b))) for a, b in zip(g.game_id, g.player_id)]
+    g["right"] = (np.sign(g.p_over - 0.5) == np.sign((g.result == "OVER").astype(float) - 0.5)).astype(float)
+    g["conf"] = np.maximum(g.p_over, 1 - g.p_over)
+    g["conf_right"] = g.right.where(g.conf >= 0.58)
+    return divisions.table(g, ["team"], {"Prop leans right": ("right", "conf"), "Confident leans right (58 and up)": ("conf_right", None)},
+                           divisions.pro_groups(divisions.NBA))
+
+
 def market_inputs(log):
     """Graded lines with the bot's first chance and the market's no-vig chance of Over when it was first logged. Only real
     two-sided books count: on a thin one (buy/sell gap over MAX_BOOK_SPREAD) the midpoint is a placeholder, and fitting on
@@ -320,7 +336,7 @@ def run_picker(proj, dists, injuries, inbox, stamp, log):
 styling.configure(
     tab_colors={**{t: styling.rgb(0.16, 0.45, 0.82) for t in ("Best Bets", "Props vs Polymarket", "Likely Overs", "Picker Slips")},
                 **{t: styling.rgb(0.93, 0.55, 0.13) for t in ("Player Projections", "Games")},
-                **{t: styling.rgb(0.45, 0.47, 0.52) for t in ("Overview", "Backtest", "Prop Accuracy", "Model Comparison", "CLV Report", "Picker Feedback")}},
+                **{t: styling.rgb(0.45, 0.47, 0.52) for t in ("Overview", "Backtest", "Prop Accuracy", "Accuracy by Division", "Model Comparison", "CLV Report", "Picker Feedback")}},
     frozen_cols={"Player Projections": 1, "Props vs Polymarket": 1, "Likely Overs": 1, "Picker Slips": 2, "Picker Account": 2,
                  "Picker Legs": 1})
 
@@ -331,7 +347,7 @@ def publish_sheet(analysis, picker_tabs):
     tabs = {**analysis, **picker_tabs}
     write_picker_tabs(sh, tabs, INBOX_TAB, INBOX_COLS, SLIPS_TAB, list(STATS.values()))
     order = ["Overview", "Best Bets", "Props vs Polymarket", "Likely Overs", "Player Projections", "Games", SLIPS_TAB, ACCOUNT_TAB, LEGS_TAB,
-             ACCURACY_TAB, "CLV Report", "Picker Feedback", "Backtest", "Model Comparison", INBOX_TAB]
+             ACCURACY_TAB, "Accuracy by Division", "CLV Report", "Picker Feedback", "Backtest", "Model Comparison", INBOX_TAB]
     ids = {ws.title: ws.id for ws in sh.worksheets()}
     sh.batch_update({"requests": [{"updateSheetProperties": {"properties": {"sheetId": ids[n], "index": i},
                                                              "fields": "index"}} for i, n in enumerate(order) if n in ids]})
@@ -361,7 +377,7 @@ def main():
         inbox = load_csv(LOCAL_INBOX, INBOX_COLS)
     slips, ledger, legs = run_picker(proj, dists, injuries, inbox, stamp, log)
     picker = {SLIPS_TAB: slips_tab(slips), ACCOUNT_TAB: account_tab(slips, ledger), LEGS_TAB: legs_tab(legs),
-              ACCURACY_TAB: accuracy_tab(log), "CLV Report": clv_tab(log), "Picker Feedback": feedback.tab(feedback.load(FEEDBACK_FILE))}
+              ACCURACY_TAB: accuracy_tab(log), "Accuracy by Division": division_tab(log), "CLV Report": clv_tab(log), "Picker Feedback": feedback.tab(feedback.load(FEEDBACK_FILE))}
     for name, df in {**analysis, **picker}.items():
         df.to_csv(OUTPUT / f"{name.lower().replace(' ', '_')}.csv", index=False)
     if configured:
