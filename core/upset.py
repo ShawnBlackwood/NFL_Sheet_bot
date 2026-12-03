@@ -333,10 +333,10 @@ def save_check(path, check):
     Path(path).write_text(json.dumps(check, indent=1, default=float))
 
 
-def safe(build, *args, **kw):
-    """Run a sport's Upset Watch build; a failure leaves a one-line tab instead of stopping the bot's run."""
+def safe(build, *args, label="Upset Watch", **kw):
+    """Run a sport's Upset Watch (or Player Watch) build; a failure leaves a one-line tab instead of stopping the bot's run."""
     try:
         return build(*args, **kw)
     except Exception as e:  # noqa: BLE001
-        print(f"Upset Watch: skipped ({type(e).__name__}: {e})")
-        return pd.DataFrame({"Section": ["Upcoming"], "Game": [f"Upset Watch could not run this time ({type(e).__name__}); it retries next run."]})
+        print(f"{label}: skipped ({type(e).__name__}: {e})")
+        return pd.DataFrame({"Section": ["Upcoming"], "Game": [f"{label} could not run this time ({type(e).__name__}); it retries next run."]})
