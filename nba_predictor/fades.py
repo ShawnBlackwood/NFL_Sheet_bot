@@ -36,7 +36,7 @@ def frame(stat):
     # factors, measured before the game
     form = pg[f"form_{stat}"]
     pg["hot"] = (pg.recent - form) / form.abs().clip(lower=1)                         # recent stretch above his season level
-    lg = pg.groupby("date").opp_form_allowed.transform("mean")
+    lg = pg.groupby("season").opp_form_allowed.transform("mean")  # league level this season (not just the teams playing that day)
     pg["opp_d"] = -(pg.opp_form_allowed - lg)                                           # opponent allows fewer points than the league
     pg["pace"] = -(pg.total_line.fillna(pg.team_form_total) - pg.team_form_total)       # a lower-scoring game than his team's usual
     pg["blowout"] = pg.exp_margin.abs().fillna(0)                                       # a lopsided spread: starters sit late

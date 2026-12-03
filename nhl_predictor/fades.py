@@ -31,8 +31,8 @@ def frame(stat):
     form = pg[f"form_{stat}"]
     pg["form"] = form
     pg["hot"] = (pg.recent - form) / form.abs().clip(lower=0.3)                   # recent stretch above his usual level
-    lg_sa = pg.groupby("date").opp_form_sa.transform("mean")
-    lg_ga = pg.groupby("date").opp_form_ga.transform("mean")
+    lg_sa = pg.groupby("season").opp_form_sa.transform("mean")  # league level this season (not just the teams playing that day)
+    lg_ga = pg.groupby("season").opp_form_ga.transform("mean")
     pg["opp_d"] = -(pg.opp_form_sa - lg_sa)                                       # opponent allows fewer shots than the league
     pg["opp_ga"] = -(pg.opp_form_ga - lg_ga)                                      # ...and fewer goals
     pg["b2b"] = pg.b2b.fillna(0).astype(float)
