@@ -10,6 +10,8 @@ Re-applied on every run (the bot rewrites its tabs each time), so formatting nev
 Tabs the user types into (Prop Checker, Lines Inbox) only get the look; their values,
 input colours and rules are never touched.
 """
+import re
+
 import numpy as np
 import pandas as pd
 
@@ -115,10 +117,13 @@ def number_format(name, values):
         return '"$"#,##0'
     if name.endswith("$"):
         return '"$"#,##0.00;[Red]-"$"#,##0.00'
-    if "%" in name:
+    if "%" in re.sub(r"\(.*?\)", "", name):  # "Confident Picks (58%+)" is a count, not a percentage
         return '0.0"%"'
     if "per $1" in name:
         return '0.00"x"'
+    v = pd.to_numeric(values, errors="coerce").dropna()
+    if len(v) and (v == v.round()).all():  # whole numbers: plain counts (also clears a stale format left on the column)
+        return '0'
     return None
 
 
