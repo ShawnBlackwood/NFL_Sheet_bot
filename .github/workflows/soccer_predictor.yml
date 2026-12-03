@@ -1,0 +1,74 @@
+name: Soccer Predictor
+
+# Collects soccer results and fixtures (ESPN), rates every team, predicts the next week's spreads and team totals, logs and grades the
+# picks, and updates the Soccer Google Sheet (one tab per league).
+on:
+  schedule:
+    - cron: '17 10 * * *'        # morning (about 4-5 AM CT): grade yesterday, refresh the week
+    - cron: '17 16,22 * * *'     # midday / evening refreshes
+  workflow_dispatch:
+
+concurrency:
+  group: soccer-predictor
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      SOCCER_MEMORY_DIR: ${{ github.workspace }}/model-memory
+      SOCCER_SPREADSHEET_ID: ${{ vars.SOCCER_SPREADSHEET_ID || '1CfwaWGIpANnEff-rytZwAZFGgJ9UIWp-fWAp3VuYfUs' }}
+    defaults:
+      run:
+        working-directory: soccer_predictor
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: soccer_predictor/requirements.txt
+
+      - name: Install Python Dependencies
+        run: pip install -r requirements.txt
+
+      - name: Load model memory
+        working-directory: .
+        run: |
+          if git fetch --depth=1 origin soccer-model-memory 2>/dev/null; then
+            git worktree add model-memory FETCH_HEAD
+            git -C model-memory checkout -B soccer-model-memory
+          else
+            git worktree add --detach model-memory
+            git -C model-memory checkout --orphan soccer-model-memory
+            git -C model-memory rm -rfq . || true
+          fi
+
+      - name: Sign in to Google (keyless)
+        if: vars.GCP_WORKLOAD_IDENTITY_PROVIDER != ''
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT || 'nfl-sheets-bot@nfl-predictor-515117.iam.gserviceaccount.com' }}
+
+      - name: Collect, predict, grade, publish
+        env:
+          GOOGLE_CREDS_JSON: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER == '' && secrets.GOOGLE_CREDS_JSON || '' }}
+          GCP_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT || 'nfl-sheets-bot@nfl-predictor-515117.iam.gserviceaccount.com' }}
+        run: python live.py
+
+      - name: Save model memory
+        if: always()
+        working-directory: model-memory
+        run: |
+          git add -A
+          if git diff --cached --quiet; then echo "No memory changes"; exit 0; fi
+          git -c user.name="soccer-bot" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -qm "Soccer update ${{ github.run_id }}"
+          git push origin soccer-model-memory
