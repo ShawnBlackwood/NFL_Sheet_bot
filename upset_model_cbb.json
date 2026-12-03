@@ -1,0 +1,19 @@
+{
+ "games": 7338,
+ "checked_on_season": 2027,
+ "check_games": 1514,
+ "logloss_pregame": 0.4673,
+ "logloss_with_factors": 0.4655,
+ "upsets_in_check_pct": 24.4,
+ "watch_min": 0.38,
+ "flagged_in_check": 37,
+ "flagged_upset_pct": 54.1,
+ "flagged_pregame_pct": 40.2,
+ "pregame_dog_38_upset_pct": 48.1,
+ "weights": {
+  "pre-game number": 0.828,
+  "clutch": 0.043,
+  "h2h": 0.053,
+  "rank": -0.139
+ }
+}
