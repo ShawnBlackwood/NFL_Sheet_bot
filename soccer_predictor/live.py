@@ -126,9 +126,54 @@ def accuracy_tabs(log):
     return acc, res
 
 
-def backtest_tab(m):
+def backtest_rows(m):
     res = model.finished(m)
-    bt = pd.concat([model.backtest(res, lg) for lg in LEAGUES if (res.league == lg).sum() > 60], ignore_index=True)
+    return pd.concat([model.backtest(res, lg) for lg in LEAGUES if (res.league == lg).sum() > 60], ignore_index=True)
+
+
+SPREAD_DESC = {"-0.5": "-0.5 (win)", "+0.5": "+0.5 (win or draw)", "-1.5": "-1.5 (win by 2+)", "+1.5": "+1.5 (lose by 1 at most)",
+               "-2.5": "-2.5 (win by 3+)", "+2.5": "+2.5 (lose by 2 at most)"}
+
+
+def type_rows(d, sample):
+    """Accuracy by prediction type for graded matches d (xg_home, xg_away, hs, as_, spread_pick/_p/_hit, tt_pick/_p/_hit)."""
+    from core import bytype
+    if d.empty:
+        return []
+    d = d.copy()
+    for c in ("xg_home", "xg_away", "hs", "as_", "spread_p", "tt_p"):
+        d[c] = d[c].astype(float)
+    pr = [model.probs(h, a) for h, a in zip(d.xg_home, d.xg_away)]
+    res = np.where(d.hs > d.as_, "home_win", np.where(d.hs == d.as_, "draw", "away_win"))
+    best = [max(("home_win", "draw", "away_win"), key=p.get) for p in pr]
+    rows = [bytype.row(sample, "Outcome", "Match result (home / draw / away)", [float(b == r) for b, r in zip(best, res)],
+                       [p[b] for p, b in zip(pr, best)], means="The most likely of home win, draw or away win happened")]
+    hit = lambda x: x.map(lambda v: np.nan if pd.isna(v) else float(str(v) in ("True", "1.0", "1")))  # noqa: E731
+    s = d[d.spread_pick.notna()].assign(right=lambda x: hit(x.spread_hit),
+                                        line=lambda x: x.spread_pick.str.split().str[-1].map(lambda v: SPREAD_DESC.get(v, v)))
+    rows += bytype.by_detail(sample, "Spread (goal line)", s, "line", "right", "spread_p", order=[v for v in SPREAD_DESC.values() if v in set(s.line)],
+                             all_label="All spread picks", means="The spread pick covered (the picked side and line, after full time)")
+    xg, act = d.xg_home + d.xg_away, d.hs + d.as_
+    p_over = [1 - model.poisson.cdf(2, x) for x in xg]
+    rows.append(bytype.row(sample, "Total goals", "Over/under 2.5", bytype.lean_right(p_over, (act > 2.5).astype(float)),
+                           np.maximum(p_over, 1 - np.asarray(p_over)), (act - xg).abs(), "goals",
+                           "The side of 2.5 goals the bot leaned matched the final; miss = goals off the expected total"))
+    t = d[d.tt_pick.notna()].assign(right=lambda x: hit(x.tt_hit),
+                                    line=lambda x: x.tt_pick.str.split().str[-1].map(lambda v: ("Over " if v[0] == "o" else "Under ") + v[1:]))
+    rows += bytype.by_detail(sample, "Team total", t, "line", "right", "tt_p", all_label="All team-total picks",
+                             order=sorted(set(t.line), key=lambda v: (v.split()[1], v)), means="The team-total pick hit")
+    rows.append(bytype.row(sample, "Team total", "Team goals vs expected goals", miss=pd.concat([(d.hs - d.xg_home).abs(), (d.as_ - d.xg_away).abs()]),
+                           unit="goals", means="How far each team's goals were from its expected goals"))
+    return rows
+
+
+def type_tab(log, bt_raw):
+    from core import bytype
+    g = log[log.hs.notna()]
+    return bytype.frame(type_rows(g, "Live") + type_rows(bt_raw, "Back-test"))
+
+
+def backtest_tab(bt):
     rows = []
     for lg, d in [("All leagues", bt)] + [(LEAGUES[k], v) for k, v in bt.groupby("league")]:
         s, t = d[d.spread_hit.notna()], d[d.tt_hit.notna()]
@@ -170,7 +215,8 @@ def main():
     preds = predict(m, now)
     log = update_log(preds, m, now)
     tabs = {}
-    bt = backtest_tab(m)
+    bt_raw = backtest_rows(m)
+    bt = backtest_tab(bt_raw)
     tabs["Overview"] = overview(now, preds, bt)
     for lg, name in LEAGUES.items():
         df = league_tab([x for x in preds if x["league"] == lg])
@@ -178,6 +224,7 @@ def main():
             df = pd.DataFrame({"Kickoff (CT)": ["No matches in the next week"]})
         tabs[name] = df
     tabs["Prediction Accuracy"], tabs["Results"] = accuracy_tabs(log)
+    tabs["Accuracy by Type"] = type_tab(log, bt_raw)
     tabs["Backtest"] = bt
     for n, df in tabs.items():
         df.to_csv(OUTPUT / f"{n.replace(' ', '_').lower()}.csv", index=False)

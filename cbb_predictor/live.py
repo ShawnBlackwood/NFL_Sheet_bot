@@ -22,6 +22,8 @@ from markets import ET
 from core.tz import CT
 
 LOG_FILE = MEMORY / "pred_log.csv.gz"
+SIDES_FILE = MEMORY / "market_sides.csv.gz"  # every Polymarket spread and total line the bot priced, first seen before the tip
+SIDES_COLS = ["league", "game_id", "kind", "line", "p_bot0", "market0", "first_logged", "result"]
 LOG_COLS = ["league", "game_id", "segment", "date", "home", "away", "tip_utc", "margin0", "total0", "p_home0", "margin", "total", "p_home",
             "market_home0", "market_home", "first_logged", "last_logged", "act_margin", "act_total"]
 
@@ -224,6 +226,96 @@ def conference_tab(log) -> pd.DataFrame:
     return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame({"Note": ["Nothing graded yet."]})
 
 
+def log_sides(edges_all, log, stamp):
+    """Remember the first pre-game Polymarket spread line (home side) and total line the bot priced for each game, with the bot's
+    chance of the home side covering / the over, then grade them from the final score (result 1/0, a push stays empty)."""
+    sides = pd.read_csv(SIDES_FILE, dtype={"game_id": str}) if SIDES_FILE.exists() else pd.DataFrame(columns=SIDES_COLS)
+    have = set(zip(sides.league, sides.game_id.astype(str), sides.kind, sides.line.astype(float)))
+    teams = {(r.league, str(r.game_id)): (r.home, r.away) for r in log[log.segment == "Full Game"].itertuples()}
+    key_of = {v["label"]: k for k, v in LEAGUES.items()}
+    new = []
+    if len(edges_all):
+        for e in edges_all[edges_all._type.isin(["spreads", "totals"])].to_dict("records"):
+            lg, gid, p = key_of.get(e["League"]), str(e["game_id"]), e["Bot Chance %"] / 100
+            mkt = e["Market %"] / 100
+            if e["_type"] == "totals":
+                line = float(e["Market"].split(":")[0].split()[-1])
+                p_over, m_over = (p, mkt) if e["Market"].endswith("Over") else (1 - p, 1 - mkt)
+                rec = (lg, gid, "total", line, p_over, m_over)
+            else:
+                team, hcp = e["Market"][len("Spread: "):].rsplit(" ", 1)
+                home, away = teams.get((lg, gid), (None, None))
+                if home is None:
+                    continue
+                is_home = markets.overlap(team, home) >= markets.overlap(team, away)
+                line = float(hcp) if is_home else -float(hcp)  # the home team's handicap
+                rec = (lg, gid, "spread", line, p if is_home else 1 - p, mkt if is_home else 1 - mkt)
+            if rec[0] and (rec[0], rec[1], rec[2], rec[3]) not in have:
+                have.add((rec[0], rec[1], rec[2], rec[3]))
+                new.append(dict(zip(SIDES_COLS, [*rec, stamp, np.nan])))
+    if new:
+        sides = pd.concat([sides, pd.DataFrame(new)], ignore_index=True)
+    fin = {(r.league, str(r.game_id)): (r.act_margin, r.act_total) for r in log[(log.segment == "Full Game") & log.act_margin.notna()].itertuples()}
+    for i, r in sides[sides.result.isna()].iterrows():
+        k = (r.league, str(r.game_id))
+        if k not in fin:
+            continue
+        m, t = fin[k]
+        v = (m + float(r.line)) if r.kind == "spread" else (t - float(r.line))
+        sides.loc[i, "result"] = np.nan if v == 0 else float(v > 0)
+    sides.to_csv(SIDES_FILE, index=False, compression="gzip")
+    return sides
+
+
+def type_tab(log, sides) -> pd.DataFrame:
+    """Accuracy by prediction type, men's and women's: winners, spreads, totals and team totals for every segment, plus the sides
+    of Polymarket's spread and total lines (full game). Spread and total misses are points off the final."""
+    from core import bytype
+    rows = []
+    g = log[log.act_margin.notna()].copy()
+    segs = ["Full Game", "1st Half", "2nd Half", "Q1", "Q2", "Q3", "Q4"]
+    for lg, info in LEAGUES.items():
+        d = g[g.league == lg]
+        sd = sides[(sides.league == lg) & sides.result.notna()] if len(sides) else sides
+        if d.empty and (sd is None or sd.empty):
+            continue
+        L = info["label"]
+        order = [x for x in segs if x in set(d.segment)]
+        d = d.assign(win=bytype.lean_right(d.p_home0, np.where(d.act_margin == 0, np.nan, (d.act_margin > 0).astype(float))),
+                     conf=np.maximum(d.p_home0, 1 - d.p_home0), m_miss=(d.act_margin - d.margin0).abs(), t_miss=(d.act_total - d.total0).abs())
+        for seg in order:
+            x = d[d.segment == seg]
+            rows.append(bytype.row("Live", "Outcome", f"{L} · {seg}", x.win, x.conf,
+                                   means="The team the bot gave over 50% won the segment (tied segments are left out)"))
+        if len(sd) and (sd.kind == "spread").any():
+            s = sd[sd.kind == "spread"]
+            p = s.p_bot0.astype(float)
+            rows.append(bytype.row("Live", "Spread", f"{L} · vs Polymarket line", bytype.lean_right(p, s.result), np.maximum(p, 1 - p),
+                                   means="The side of Polymarket's spread the bot gave over 50% covered"))
+        for seg in order:
+            x = d[d.segment == seg]
+            rows.append(bytype.row("Live", "Spread", f"{L} · {seg} margin", miss=x.m_miss, unit="points",
+                                   means="How far the bot's margin was from the final margin"))
+        if len(sd) and (sd.kind == "total").any():
+            s = sd[sd.kind == "total"]
+            p = s.p_bot0.astype(float)
+            rows.append(bytype.row("Live", "Total points", f"{L} · vs Polymarket line", bytype.lean_right(p, s.result),
+                                   np.maximum(p, 1 - p), means="The over/under side of Polymarket's total the bot gave over 50% hit"))
+        for seg in order:
+            x = d[d.segment == seg]
+            rows.append(bytype.row("Live", "Total points", f"{L} · {seg} total", miss=x.t_miss, unit="points",
+                                   means="How far the bot's total was from the final total"))
+        for seg in order:
+            x = d[d.segment == seg]
+            tt = pd.concat([((x.total0 + x.margin0) / 2 - (x.act_total + x.act_margin) / 2).abs(),
+                            ((x.total0 - x.margin0) / 2 - (x.act_total - x.act_margin) / 2).abs()])
+            rows.append(bytype.row("Live", "Team total", f"{L} · {seg}", miss=tt, unit="points",
+                                   means="How far each team's predicted points were from its final points"))
+    rank = {"Outcome": 0, "Spread": 1, "Total points": 2, "Team total": 3}
+    rows = sorted([r for r in rows if r], key=lambda r: rank.get(r["Prediction Type"], 9))  # stable: men's before women's in each type
+    return bytype.frame(rows)
+
+
 def clv_tab(log) -> pd.DataFrame:
     d = log[(log.segment == "Full Game") & log.market_home0.notna() & log.market_home.notna()]
     if d.empty:
@@ -242,10 +334,10 @@ def clv_tab(log) -> pd.DataFrame:
 styling.configure(
     tab_colors={**{t: styling.rgb(0.16, 0.45, 0.82) for t in ("CBB Best Bets", "WCBB Best Bets", "CBB Full Game", "WCBB Full Game", "Games vs Polymarket")},
                 **{t: styling.rgb(0.93, 0.55, 0.13) for t in ("CBB Halves", "WCBB Quarters & Halves")},
-                **{t: styling.rgb(0.45, 0.47, 0.52) for t in ("Overview", "Backtest", "Prediction Accuracy", "Accuracy by Conference", "CLV Report")}},
+                **{t: styling.rgb(0.45, 0.47, 0.52) for t in ("Overview", "Backtest", "Prediction Accuracy", "Accuracy by Type", "Accuracy by Conference", "CLV Report")}},
     frozen_cols={"CBB Full Game": 4, "WCBB Full Game": 4, "CBB Halves": 3, "WCBB Quarters & Halves": 3, "Games vs Polymarket": 3})
 ORDER = ["Overview", "CBB Best Bets", "CBB Full Game", "CBB Halves", "WCBB Best Bets", "WCBB Full Game", "WCBB Quarters & Halves", "Games vs Polymarket", "Prediction Accuracy",
-         "Accuracy by Conference", "CLV Report", "Backtest"]
+         "Accuracy by Type", "Accuracy by Conference", "CLV Report", "Backtest"]
 
 
 def main():
@@ -263,6 +355,7 @@ def main():
     edges_all = pd.concat([e for e in edge_frames if len(e)], ignore_index=True) if any(len(e) for e in edge_frames) else pd.DataFrame()
     log = grade(log_predictions(pred, edges_all, stamp))
     log.to_csv(LOG_FILE, index=False, compression="gzip")
+    sides = log_sides(edges_all, log, stamp)
     g = log[(log.segment == "Full Game") & log.act_margin.notna() & log.market_home0.notna()]
     w = weight(MEMORY / "market_weight.json", g.p_home0, g.market_home0, (g.act_margin > 0).astype(float))
     print(f"Learner: market weight {w:.2f} (graded games with a Polymarket price: {len(g)})")
@@ -271,7 +364,7 @@ def main():
     tabs = {"Overview": overview_tab(bt), "CBB Full Game": game_tab(pred, "cbb"), "CBB Halves": segment_tab(pred, "cbb"),
             "WCBB Full Game": game_tab(pred, "wcbb"), "WCBB Quarters & Halves": segment_tab(pred, "wcbb"),
             "CBB Best Bets": league_bets_tab(edges_all, "CBB"), "WCBB Best Bets": wcbb_bets_tab(edges_all, pred),
-            "Games vs Polymarket": e_tab, "Prediction Accuracy": accuracy_tab(log), "Accuracy by Conference": conference_tab(log), "CLV Report": clv_tab(log),
+            "Games vs Polymarket": e_tab, "Prediction Accuracy": accuracy_tab(log), "Accuracy by Type": type_tab(log, sides), "Accuracy by Conference": conference_tab(log), "CLV Report": clv_tab(log),
             "Backtest": bt}
     for name, df in tabs.items():
         df.to_csv(OUTPUT / f"{name.lower().replace(' ', '_').replace('&', 'and')}.csv", index=False)

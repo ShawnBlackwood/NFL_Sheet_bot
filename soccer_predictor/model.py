@@ -123,11 +123,13 @@ def backtest(results, league, start="2026-09-01"):
         for r in test.itertuples():
             lh, la = lam(r.home, r.away)
             p = probs(lh, la)
-            row = {"league": league, "ll": -poisson.logpmf(r.hs, lh) - poisson.logpmf(r.as_, la),
+            row = {"league": league, "xg_home": lh, "xg_away": la, "hs": r.hs, "as_": r.as_,
+                   "ll": -poisson.logpmf(r.hs, lh) - poisson.logpmf(r.as_, la),
                    "ll_base": -poisson.logpmf(r.hs, bh) - poisson.logpmf(r.as_, ba)}
             for kind in ("spread", "tt"):
                 k, pr = pick(p, kind)
                 row[f"{kind}_p"] = pr
+                row[f"{kind}_pick"] = k
                 row[f"{kind}_hit"] = grade(k, r.hs, r.as_) if k else np.nan
             rows.append(row)
     return pd.DataFrame(rows)
