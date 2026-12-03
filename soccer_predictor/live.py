@@ -4,6 +4,7 @@ kickoff, grades it after full time, and writes the Google Sheet.
     python live.py
 
 Tabs: Overview, one tab per league (spreads and team totals for every match in the next week), Prediction Accuracy, Results, Backtest."""
+import json
 import warnings
 from datetime import datetime, timezone
 
@@ -257,6 +258,40 @@ def overview(now, preds, bt):
     return pd.DataFrame(items, columns=["Item", "Detail"])
 
 
+ACCOUNT_FILE = MEMORY / "bet_account.csv.gz"
+BOOK_MARGIN = 0.03  # no live price feed for soccer: each pick is bought at the bot's own fair price plus a typical book margin
+
+
+def run_account(preds, m, now):
+    """The $10 Bet Account: settle finished bets, then buy the strongest pick of each match starting within 24 hours."""
+    from core import bet_account
+    stamp = now.strftime("%Y-%m-%d %H:%M")
+    acct = bet_account.load(ACCOUNT_FILE)
+    fin = model.finished(m).set_index("id")
+
+    def grade(r):
+        if str(r.game_id) not in fin.index:
+            return None
+        g = fin.loc[str(r.game_id)]
+        return "WIN" if model.grade(json.loads(r.spec)["key"], g.hs, g.as_) else "LOSS"
+
+    acct = bet_account.settle(acct, grade, stamp)
+    rows = []
+    for x in preds:
+        picks = [(k, p) for k, p in ((x["spread_pick"], x["spread_p_shown"]), (x["tt_pick"], x["tt_p_shown"])) if k]
+        if not picks:
+            continue
+        k, p = max(picks, key=lambda kp: kp[1])
+        rows.append({"bet_id": f"{x['id']}:{k}", "league": LEAGUES[x["league"]], "game_id": str(x["id"]),
+                     "pick": f"{x['away']} at {x['home']} · {model.label(k, x['home'], x['away'])}", "spec": {"key": k},
+                     "price": min(p + BOOK_MARGIN, 0.97), "chance": p, "tip_utc": x["date"].isoformat()})
+    cands = pd.DataFrame(rows).sort_values("chance", ascending=False) if rows else None
+    acct = bet_account.place(acct, cands, stamp, now)
+    acct.to_csv(ACCOUNT_FILE, index=False, compression="gzip")
+    return bet_account.tab(acct, f"no live soccer prices here, so each pick is bought at the bot's fair price plus a {100 * BOOK_MARGIN:.0f}¢ "
+                                 "book margin: the account only grows if the picks win more often than the bot said")
+
+
 def main():
     warnings.filterwarnings("ignore")
     now = pd.Timestamp(datetime.now(timezone.utc))
@@ -268,6 +303,7 @@ def main():
     bt = backtest_tab(bt_raw)
     tabs["Overview"] = overview(now, preds, bt)
     tabs["Best Bets"] = best_bets_tab(preds, now)
+    tabs["Bet Account"] = run_account(preds, m, now)
     for lg, name in LEAGUES.items():
         df = league_tab([x for x in preds if x["league"] == lg])
         if not len(df):

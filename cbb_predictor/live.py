@@ -8,6 +8,7 @@ Tabs (CBB = men's, two halves; WCBB = women's, four quarters):
   CBB Halves / WCBB Quarters & Halves   the same for each half (and quarter), one row per game and segment
   Games vs Polymarket       moneylines, spreads and totals priced against the model, anchored to the market
   Prediction Accuracy, CLV Report, Backtest, Overview"""
+import json
 from datetime import datetime, timezone
 
 import numpy as np
@@ -339,7 +340,7 @@ styling.configure(
                 **{t: styling.rgb(0.93, 0.55, 0.13) for t in ("CBB Halves", "WCBB Quarters & Halves")},
                 **{t: styling.rgb(0.45, 0.47, 0.52) for t in ("Overview", "Backtest", "Prediction Accuracy", "Accuracy by Type", "Accuracy by Conference", "CLV Report", "Learning")}},
     frozen_cols={"CBB Full Game": 4, "WCBB Full Game": 4, "CBB Halves": 3, "WCBB Quarters & Halves": 3, "Games vs Polymarket": 3})
-ORDER = ["Overview", "Sink or Swim Upsets", "CBB Best Bets", "CBB Full Game", "CBB Halves", "WCBB Best Bets", "WCBB Full Game", "WCBB Quarters & Halves", "Games vs Polymarket", "Prediction Accuracy",
+ORDER = ["Overview", "Sink or Swim Upsets", "Bet Account", "CBB Best Bets", "CBB Full Game", "CBB Halves", "WCBB Best Bets", "WCBB Full Game", "WCBB Quarters & Halves", "Games vs Polymarket", "Prediction Accuracy",
          "Accuracy by Type", "Accuracy by Conference", "CLV Report", "Learning", "Backtest"]
 
 
@@ -359,6 +360,46 @@ def learning_tab(cal):
         rows.append({"Learned from": "Graded bets", "Kind": "bet rule", "Setting": "tuned bet rule", "Value": np.nan,
                      "Effect": "the price band and edge band this bot bets in, tuned on its own graded bets"})
     return calibrate.tab(cal, rows)
+
+
+ACCOUNT_FILE = MEMORY / "bet_account.csv.gz"
+
+
+def run_account(edges_all, log, stamp):
+    """The $10 Bet Account: settle finished bets from the graded log, then buy the Best Bets (both leagues) starting within 24 hours."""
+    from core import bet_account
+    acct = bet_account.load(ACCOUNT_FILE)
+    key_of = {v["label"]: k for k, v in LEAGUES.items()}
+    full = log[log.segment == "Full Game"]
+    fin = {(r.league, str(r.game_id)): (r.home, r.away, r.act_margin, r.act_total) for r in full[full.act_margin.notna()].itertuples()}
+
+    def grade(r):
+        g = fin.get((key_of.get(r.league), str(r.game_id)))
+        if g is None:
+            return None
+        home, away, margin, total = g
+        spec = json.loads(r.spec)
+        mk = spec["market"]
+        if spec["kind"] == "totals":
+            line = float(mk.split(":")[0].split()[-1])
+            v = (total - line) if mk.endswith("Over") else (line - total)
+        else:
+            team, hcp = (mk[len("Moneyline: "):], 0.0) if spec["kind"] == "moneyline" else mk[len("Spread: "):].rsplit(" ", 1)
+            is_home = markets.overlap(team, home) >= markets.overlap(team, away)
+            v = (margin if is_home else -margin) + float(hcp)
+        return "PUSH" if v == 0 else ("WIN" if v > 0 else "LOSS")
+
+    acct = bet_account.settle(acct, grade, stamp)
+    if len(edges_all) and "Bet?" in edges_all:
+        e = edges_all[edges_all["Bet?"].eq("Bet") & (edges_all["Liquidity $"].fillna(0) >= 3000)]
+        e = e.sort_values("Edge (pts)", ascending=False).drop_duplicates("game_id")
+        cands = pd.DataFrame({"bet_id": e.League + ":" + e.game_id.astype(str) + ":" + e.Market, "league": e.League,
+                              "game_id": e.game_id.astype(str), "pick": e.Game + " · " + e.Market,
+                              "spec": [{"kind": k, "market": m} for k, m in zip(e._type, e.Market)],
+                              "price": e["Price ¢"] / 100, "chance": e["Adjusted Chance %"] / 100, "tip_utc": e.tip_utc})
+        acct = bet_account.place(acct, cands, stamp, pd.Timestamp(now_utc()))
+    acct.to_csv(ACCOUNT_FILE, index=False, compression="gzip")
+    return bet_account.tab(acct, "bought at the Polymarket ask price shown on the Best Bets tab")
 
 
 def main():
@@ -399,7 +440,8 @@ def main():
             "WCBB Full Game": game_tab(pred, "wcbb"), "WCBB Quarters & Halves": segment_tab(pred, "wcbb"),
             "CBB Best Bets": league_bets_tab(edges_all, "CBB"), "WCBB Best Bets": wcbb_bets_tab(edges_all, pred),
             "Games vs Polymarket": e_tab, "Prediction Accuracy": accuracy_tab(log), "Accuracy by Type": type_tab(log, sides), "Accuracy by Conference": conference_tab(log), "CLV Report": clv_tab(log),
-            "Learning": learning_tab(cal), "Backtest": bt, "Sink or Swim Upsets": upset.safe(upsets.build, stamp)}
+            "Learning": learning_tab(cal), "Backtest": bt, "Sink or Swim Upsets": upset.safe(upsets.build, stamp),
+            "Bet Account": run_account(edges_all, log, stamp)}
     for name, df in tabs.items():
         df.to_csv(OUTPUT / f"{name.lower().replace(' ', '_').replace('&', 'and')}.csv", index=False)
     if gsheets.sheets_configured(SPREADSHEET_ID):
