@@ -55,7 +55,25 @@ def game_tab(pred, league):
                          "Exp Pts Away": d.pts_away.round(1), "Exp Pts Home": d.pts_home.round(1),
                          "Fair Spread (Home)": fair_spread(d.margin), "Fair Total": (np.round(d.total * 2) / 2),
                          "Home Win %": (100 * d.p_home).round(1), "Away Win %": (100 * (1 - d.p_home)).round(1),
-                         "Likely Winner": np.where(d.p_home >= 0.5, d.home, d.away)})
+                         "Likely Winner": np.where(d.p_home >= 0.5, d.home, d.away),
+                         "Close Game %": (100 * close_chance(d.margin, d.sd_margin)).round(1), "Game Type": game_type(close_chance(d.margin, d.sd_margin))})
+
+
+CLOSE_PTS = 5  # a "close game": decided by 5 points or fewer
+
+
+def close_chance(margin, sd):
+    """Chance the final margin is CLOSE_PTS or fewer either way, from the expected margin and its error size (last season's)."""
+    from scipy.stats import norm
+    m, s = np.asarray(margin, float), np.asarray(sd, float)
+    return norm.cdf((CLOSE_PTS + 0.5 - m) / s) - norm.cdf((-CLOSE_PTS - 0.5 - m) / s)
+
+
+def game_type(p):
+    """Close: about a 7-point favourite or less; Competitive: about 7-14; Lopsided: bigger (with college error sizes, even a pick'em
+    game is decided by 5 or fewer only about a third of the time)."""
+    p = np.asarray(p, float)
+    return np.where(p >= 0.28, "Close", np.where(p >= 0.18, "Competitive", "Lopsided"))
 
 
 def segment_tab(pred, league):
@@ -121,6 +139,10 @@ def overview_tab(bt):
                                               f"{w.loc['Full Game', 'Margin miss']} vs {w.loc['Full Game', 'Margin miss (naive)']}. Totals improve only modestly "
                                               f"({c.loc['Full Game', 'Total miss']} vs {c.loc['Full Game', 'Total miss (naive)']} for CBB). Many games are mismatches, so "
                                               "winner accuracy overstates what beating a sportsbook takes; compare with Polymarket in Games vs Polymarket."],
+        ["Close Game %", "Full Game tabs: the chance the game is decided by 5 points or fewer either way, from the expected margin and the model's "
+                         "error size. Even a pick'em college game lands within 5 only about a third of the time, so: Close = 28%+ (roughly a "
+                         "7-point favourite or less), Competitive = 18-28% (about 7-14), Lopsided = under 18%. A high chance on a big underdog's "
+                         "spread (\"No\" on the favourite covering a small line) is not a close-game sign; it mostly means the favourite should win."],
         ["", ""],
         ["Games vs Polymarket", "Polymarket's moneyline, spread and total prices for both leagues against the model, with the bot's chance moved only part "
                                 "of the way from the market toward the model (weight learned from graded games, cautious until there is history). "
