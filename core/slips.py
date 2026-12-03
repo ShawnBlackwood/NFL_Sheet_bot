@@ -25,8 +25,12 @@ from core.tz import et_naive_to_ct
 
 
 # ---- simulated account and payout settings (moved from nfl_predictor/config.py)
-# Simulated starting balance for each platform account (clamped to $50-$100).
-PICKER_BANKROLL = float(min(max(float(os.environ.get("PICKER_BANKROLL", 100)), 50), 100))
+# Simulated starting balance for each platform account (clamped to $5-$100).
+PICKER_BANKROLL = float(min(max(float(os.environ.get("PICKER_BANKROLL", 10)), 5), 100))
+# Soft reset (UTC, "YYYY-MM-DD HH:MM"): every account starts again at PICKER_BANKROLL from this moment. Slips placed before it
+# keep their history (and still teach the Picker through core.feedback) but no longer count toward the balance, the money at
+# risk or the account results. Every sport resets at the same moment so all accounts grow from the same starting point.
+RESET_AT = os.environ.get("PICKER_RESET_AT", "2026-12-03 15:00")
 # PrizePicks standard payout multipliers (vary by state and over time; update here if yours differ).
 PP_POWER = {2: 3.0, 3: 5.0, 4: 10.0, 5: 20.0, 6: 37.5}
 PP_FLEX = {3: {3: 2.25, 2: 1.25}, 4: {4: 5.0, 3: 1.5}, 5: {5: 10.0, 4: 2.0, 3: 0.4}, 6: {6: 25.0, 5: 2.0, 4: 0.4}}
@@ -152,11 +156,29 @@ def build_slips(legs: pd.DataFrame) -> pd.DataFrame:
 
 
 # -------------------------------------------------------------- accounts
+def since_reset(ledger):
+    """Ledger rows of slips staked at or after the reset (a payout follows its stake, whenever it lands)."""
+    if not len(ledger):
+        return ledger
+    t = ledger.time.astype(str)
+    ids = set(ledger[(ledger.kind == "stake") & (t >= RESET_AT)].slip_id)
+    return ledger[ledger.slip_id.isin(ids)]
+
+
+def slips_since_reset(slips):
+    if not len(slips) or "placed_at" not in slips:
+        return slips
+    placed = slips.placed_at.astype(object).where(slips.placed_at.notna(), "").astype(str)
+    return slips[(placed >= RESET_AT) | (slips.status == "proposed")]
+
+
 def balance(ledger, platform):
-    return PICKER_BANKROLL + (ledger[ledger.platform == platform].amount.sum() if len(ledger) else 0.0)
+    led = since_reset(ledger)
+    return PICKER_BANKROLL + (led[led.platform == platform].amount.sum() if len(led) else 0.0)
 
 
 def open_exposure(slips, platform):
+    slips = slips_since_reset(slips)
     if slips.empty:
         return 0.0
     return float(slips[slips.status == "placed"][COST[platform]].fillna(0).sum())
@@ -307,8 +329,11 @@ def slips_tab(slips) -> pd.DataFrame:
 
 
 def account_tab(slips, ledger) -> pd.DataFrame:
-    """One column per platform: balance, results, losses, results by risk and line source, ledger."""
+    """One column per platform: balance, results, losses, results by risk and line source, ledger (all since the reset)."""
     rows = []
+    old_led = ledger[~ledger.index.isin(since_reset(ledger).index)] if len(ledger) else ledger
+    old_slips = slips[~slips.index.isin(slips_since_reset(slips).index)] if len(slips) else slips
+    ledger, slips = since_reset(ledger), slips_since_reset(slips)
 
     def add(section, item, values, detail=""):
         rows.append([section, item, *values, detail])
@@ -336,7 +361,8 @@ def account_tab(slips, ledger) -> pd.DataFrame:
     def each(key, f=lambda v: round(v, 2)):
         return [f(stats[p][key]) for p in PLATFORMS]
 
-    add("Account", "Starting balance $", [PICKER_BANKROLL] * len(PLATFORMS), "simulated; set PICKER_BANKROLL ($50-$100)")
+    add("Account", "Starting balance $", [PICKER_BANKROLL] * len(PLATFORMS),
+        f"simulated; every account was reset to ${PICKER_BANKROLL:g} at {RESET_AT} UTC so all sports grow from the same start")
     add("Account", "Current balance $", each("balance"))
     add("Account", "Net profit / loss $", [round(stats[p]["balance"] - PICKER_BANKROLL, 2) for p in PLATFORMS])
     add("Account", "Money at risk now $", each("open"), f"cap: {max_open():.0%} of balance")
@@ -372,6 +398,13 @@ def account_tab(slips, ledger) -> pd.DataFrame:
                     nets.append(f"{p} ${(played[PAYOUT[p]] - played[COST[p]]).sum():.2f}")
                 note = "" if name != "Reference lines" else " (practice: reference lines flatter results)"
                 add(label, f"{name}: won / played", vals, "net: " + "; ".join(nets) + note)
+    if len(old_led):
+        n_old = int((old_slips.status == "settled").sum()) if len(old_slips) else 0
+        n_open = int((old_slips.status == "placed").sum()) if len(old_slips) else 0
+        add("Before the reset", "Net profit / loss $",
+            [round(float(old_led[old_led.platform == p].amount.sum()), 2) for p in PLATFORMS],
+            f"{n_old} slips settled before {RESET_AT} UTC" + (f"; {n_open} still open, settling outside the new balance" if n_open else "")
+            + "; the Picker still learns from them")
     if len(ledger):
         led = ledger.copy()
         led["balance"] = led.groupby("platform").amount.cumsum() + PICKER_BANKROLL

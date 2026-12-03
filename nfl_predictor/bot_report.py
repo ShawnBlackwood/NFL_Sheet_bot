@@ -12,7 +12,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from config import PICKER_BANKROLL, PROCESSED
+from config import PICKER_BANKROLL, PROCESSED  # noqa: F401
+from core.slips import balance
 from publisher import quantile
 
 PLATFORMS = ("PrizePicks", "Underdog", "Polymarket")
@@ -83,8 +84,7 @@ def report(mem: Path, start: str, end: str, label: str) -> dict:
     led = pd.read_csv(mem / "picker_ledger.csv.gz") if (mem / "picker_ledger.csv.gz").exists() else pd.DataFrame()
     sl = pd.read_csv(mem / "picker_slips.csv.gz") if (mem / "picker_slips.csv.gz").exists() else pd.DataFrame()
     for plat, key in zip(PLATFORMS, ("pp", "ud", "pm")):
-        amt = led[led.platform == plat].amount.sum() if len(led) else 0.0
-        out[f"bank_{key}"] = r(PICKER_BANKROLL + amt, 2)
+        out[f"bank_{key}"] = r(balance(led, plat), 2)
     done = sl[(sl.status == "settled") & sl.earliest_kickoff.astype(str).str[:10].between(start, end)] if len(sl) else sl
     out.update(slips_settled=len(done),
                slips_won=int((done.pp_payout > done.pp_stake).sum()) if len(done) else 0)
