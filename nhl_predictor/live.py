@@ -14,6 +14,7 @@ import pandas as pd
 import odds
 import publish
 import upsets
+import fades
 from config import CURRENT_SEASON, MEMORY, OUTPUT, PROCESSED, RAW, SPREADSHEET_ID, STATS
 from core import calibrate, gsheets, styling, upset
 import core.feedback as feedback
@@ -357,7 +358,7 @@ styling.configure(
 def publish_sheet(tabs):
     sh = gsheets.open_sheet(SPREADSHEET_ID)
     write_picker_tabs(sh, tabs, INBOX_TAB, INBOX_COLS, SLIPS_TAB, list(STATS.values()))
-    order = ["Overview", "Best Bets", "Upset Watch", "Games vs Polymarket", "Book Lines", "Game Predictions", "Player Projections", "Prop Ladders", SLIPS_TAB, ACCOUNT_TAB, LEGS_TAB,
+    order = ["Overview", "Best Bets", "Upset Watch", "Player Watch", "Games vs Polymarket", "Book Lines", "Game Predictions", "Player Projections", "Prop Ladders", SLIPS_TAB, ACCOUNT_TAB, LEGS_TAB,
              ACCURACY_TAB, "Accuracy by Type", "Accuracy by Division", "CLV Report", "Picker Feedback", "Learning", "Backtest", "Model Comparison", INBOX_TAB]
     ids = {ws.title: ws.id for ws in sh.worksheets()}
     sh.batch_update({"requests": [{"updateSheetProperties": {"properties": {"sheetId": ids[n], "index": i}, "fields": "index"}}
@@ -400,7 +401,7 @@ def main():
     tabs = {**analysis, SLIPS_TAB: slips_tab(slips), ACCOUNT_TAB: account_tab(slips, ledger), LEGS_TAB: legs_tab(legs),
             ACCURACY_TAB: accuracy_tab(log, gl), "Accuracy by Type": type_tab(log, gl), "Accuracy by Division": division_tab(log, gl), "CLV Report": clv_tab(gl), "Picker Feedback": feedback.tab(feedback.load(FEEDBACK_FILE)),
             "Learning": calibrate.tab(cal, [calibrate.weight_row("Polymarket moneylines", MEMORY / "market_weight.json")]),
-            "Upset Watch": upset.safe(upsets.build, stamp)}
+            "Upset Watch": upset.safe(upsets.build, stamp), "Player Watch": upset.safe(fades.build, stamp, label="Player Watch")}
     for name, df in tabs.items():
         df.to_csv(OUTPUT / f"{name.lower().replace(' ', '_')}.csv", index=False)
     if configured:
