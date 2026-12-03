@@ -16,7 +16,7 @@ import pandas as pd
 import markets
 import model
 from config import HORIZON_DAYS, LEAGUES, MEMORY, OUTPUT, PROCESSED, SPREADSHEET_ID
-from core import gsheets, styling
+from core import calibrate, gsheets, styling
 from core.market import best_bets_tab, clv_table, load_rule, tune_rule, weight
 from markets import ET
 from core.tz import CT
@@ -334,10 +334,28 @@ def clv_tab(log) -> pd.DataFrame:
 styling.configure(
     tab_colors={**{t: styling.rgb(0.16, 0.45, 0.82) for t in ("CBB Best Bets", "WCBB Best Bets", "CBB Full Game", "WCBB Full Game", "Games vs Polymarket")},
                 **{t: styling.rgb(0.93, 0.55, 0.13) for t in ("CBB Halves", "WCBB Quarters & Halves")},
-                **{t: styling.rgb(0.45, 0.47, 0.52) for t in ("Overview", "Backtest", "Prediction Accuracy", "Accuracy by Type", "Accuracy by Conference", "CLV Report")}},
+                **{t: styling.rgb(0.45, 0.47, 0.52) for t in ("Overview", "Backtest", "Prediction Accuracy", "Accuracy by Type", "Accuracy by Conference", "CLV Report", "Learning")}},
     frozen_cols={"CBB Full Game": 4, "WCBB Full Game": 4, "CBB Halves": 3, "WCBB Quarters & Halves": 3, "Games vs Polymarket": 3})
 ORDER = ["Overview", "CBB Best Bets", "CBB Full Game", "CBB Halves", "WCBB Best Bets", "WCBB Full Game", "WCBB Quarters & Halves", "Games vs Polymarket", "Prediction Accuracy",
-         "Accuracy by Type", "Accuracy by Conference", "CLV Report", "Backtest"]
+         "Accuracy by Type", "Accuracy by Conference", "CLV Report", "Learning", "Backtest"]
+
+
+def learn_winners(log):
+    """Fit the confidence scale of the winner chance for each league and segment on every graded game (raw first-logged chances)."""
+    g = log[log.act_margin.notna() & (log.act_margin != 0)]
+    groups = {f"{LEAGUES[lg]['label']} · {seg}": (d.p_home0.astype(float), (d.act_margin > 0).astype(float))
+              for (lg, seg), d in g.groupby(["league", "segment"]) if lg in LEAGUES}
+    return calibrate.learn(MEMORY / "calibration.json", groups)
+
+
+def learning_tab(cal):
+    rows = [calibrate.weight_row(k, MEMORY / f) for k, f in (("Polymarket moneylines", "market_weight.json"),
+            ("Polymarket spreads", "market_weight_spread.json"), ("Polymarket totals", "market_weight_total.json"))]
+    rule = MEMORY / "bet_rule.json"
+    if rule.exists():
+        rows.append({"Learned from": "Graded bets", "Kind": "bet rule", "Setting": "tuned bet rule", "Value": np.nan,
+                     "Effect": "the price band and edge band this bot bets in, tuned on its own graded bets"})
+    return calibrate.tab(cal, rows)
 
 
 def main():
@@ -359,13 +377,26 @@ def main():
     g = log[(log.segment == "Full Game") & log.act_margin.notna() & log.market_home0.notna()]
     w = weight(MEMORY / "market_weight.json", g.p_home0, g.market_home0, (g.act_margin > 0).astype(float))
     print(f"Learner: market weight {w:.2f} (graded games with a Polymarket price: {len(g)})")
+    # spreads and totals learn their own weight from the graded Polymarket lines the bot priced (market_sides), the moneyline weight
+    # standing in until there is history; markets.edges uses them from the next run
+    sd = sides[sides.result.notna()] if len(sides) else sides
+    for kind, path in (("spread", "market_weight_spread.json"), ("total", "market_weight_total.json")):
+        k = sd[sd.kind == kind] if len(sd) else sd
+        weight(MEMORY / path, k.p_bot0 if len(k) else [], k.market0 if len(k) else [], k.result if len(k) else [], default=w)
+    # winner chances: each league and segment learns how far to trust its own chances from its graded games; the sheet shows the
+    # learned chance, the log keeps the raw one
+    cal = learn_winners(log)
+    shown = pred.copy()
+    for (lg, seg), i in shown.groupby(["league", "segment"]).groups.items():
+        shown.loc[i, "p_home"] = calibrate.apply(shown.loc[i, "p_home"].to_numpy(float), cal, f"{LEAGUES[lg]['label']} · {seg}")
+    pred = shown
     e_tab = (edges_all.drop(columns=["game_id", "tip_utc", "_type", "Market %"]) if len(edges_all)
              else pd.DataFrame({"Note": ["No live Polymarket college basketball prices matched an upcoming game right now."]}))
     tabs = {"Overview": overview_tab(bt), "CBB Full Game": game_tab(pred, "cbb"), "CBB Halves": segment_tab(pred, "cbb"),
             "WCBB Full Game": game_tab(pred, "wcbb"), "WCBB Quarters & Halves": segment_tab(pred, "wcbb"),
             "CBB Best Bets": league_bets_tab(edges_all, "CBB"), "WCBB Best Bets": wcbb_bets_tab(edges_all, pred),
             "Games vs Polymarket": e_tab, "Prediction Accuracy": accuracy_tab(log), "Accuracy by Type": type_tab(log, sides), "Accuracy by Conference": conference_tab(log), "CLV Report": clv_tab(log),
-            "Backtest": bt}
+            "Learning": learning_tab(cal), "Backtest": bt}
     for name, df in tabs.items():
         df.to_csv(OUTPUT / f"{name.lower().replace(' ', '_').replace('&', 'and')}.csv", index=False)
     if gsheets.sheets_configured(SPREADSHEET_ID):

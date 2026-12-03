@@ -11,6 +11,7 @@ import pandas as pd
 import requests
 
 from config import MEMORY, RAW, STATS
+import core.feedback as feedback
 from core.market import blend, read_weight
 from core.polymarket import norm_name
 
@@ -150,8 +151,9 @@ def book_lines_tab(snap, proj, chances) -> pd.DataFrame:
         return pd.DataFrame({"Note": ["No book prop lines matched an upcoming game right now (lines usually post a day ahead)."]})
     out = []
     w = read_weight(MEMORY / "market_weight.json")  # learned: how far the bot's number is moved from the market's
+    fb = feedback.load(MEMORY / "picker_feedback.json")  # learned: how often each stat and side has really come in vs the bot's chance
     for r in d.itertuples():
-        p_over = chances.over(r.ix, r.stat, r.Line)
+        p_over = feedback.learned_over(chances.over(r.ix, r.stat, r.Line), r.stat, fb)
         if r.dfs:
             p_over = float(blend(p_over, 0.5, w))  # a pick'em line is set near even odds: anchor there
             side, p = ("Over", p_over) if p_over >= 0.5 else ("Under", 1 - p_over)

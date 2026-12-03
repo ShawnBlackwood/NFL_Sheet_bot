@@ -8,6 +8,7 @@ import pandas as pd
 
 from config import MEMORY, POLYMARKET_PROPS, RAW, STATS
 from sim import Chances
+import core.feedback as feedback
 from core.market import bet_verdict, blend, read_weight
 from core.polymarket import load_snapshot, norm_name
 from core.tz import tip_label
@@ -49,6 +50,7 @@ def edges(proj: pd.DataFrame, dists: dict, injuries: pd.DataFrame) -> pd.DataFra
     proj = proj.assign(key=proj.player.map(norm_name))
     chances = Chances(proj, dists)
     w = read_weight(MEMORY / "market_weight.json")  # how far the bot's number is moved from the market's (learned)
+    fb = feedback.load(MEMORY / "picker_feedback.json")  # learned: how often each stat and side has really come in vs the bot's chance
     # ESPN's schedule is the tip-off to trust: Polymarket's start time is sometimes a placeholder.
     sched = {g["game_id"]: g["start_utc"] for g in json.loads((RAW / "upcoming.json").read_text())}
     now = datetime.now(timezone.utc)
@@ -66,13 +68,14 @@ def edges(proj: pd.DataFrame, dists: dict, injuries: pd.DataFrame) -> pd.DataFra
                 continue  # under way by ESPN's clock
             tip_utc, tip_ct = t.isoformat(), tip_label(espn)
         disp, use_model = dists[r.stat]
-        p_over = chances.over(hit.index[0], r.stat, r.line)
+        raw_over = chances.over(hit.index[0], r.stat, r.line)
+        p_over = feedback.learned_over(raw_over, r.stat, fb)  # corrected by the graded record for this stat and side
         mid = (r.over_price + 1 - r.under_price) / 2  # the market's own chance of Over (bid/ask midpoint)
-        for side, prob, price, mkt in (("Over", p_over, r.over_price, mid), ("Under", 1 - p_over, r.under_price, 1 - mid)):
+        for side, raw, prob, price, mkt in (("Over", raw_over, p_over, r.over_price, mid), ("Under", 1 - raw_over, 1 - p_over, r.under_price, 1 - mid)):
             adj = float(blend(prob, mkt, w))
             out.append({"Player": p.player, "Team": p.team, "Opp": p.opp, "Date": r.date, "Tip (CT)": tip_ct,
-                        "Stat": STATS[r.stat], "Line": r.line, "Side": side, "Bot Chance %": round(100 * prob, 1),
-                        "Adjusted Chance %": round(100 * adj, 1), "Price ¢": round(100 * price, 1),
+                        "Stat": STATS[r.stat], "Line": r.line, "Side": side, "Bot Chance %": round(100 * raw, 1),
+                        "Learned Chance %": round(100 * prob, 1), "Adjusted Chance %": round(100 * adj, 1), "Price ¢": round(100 * price, 1),
                         "Edge (pts)": round(100 * (adj - price), 1), "Raw Edge (pts)": round(100 * (prob - price), 1),
                         "Projection": round(float(p[r.stat]), 1), "Source": dists["_methods"][r.stat] if use_model else "recent average",
                         "Liquidity $": r.liquidity, "Spread ¢": round(100 * (r.over_price + r.under_price - 1), 1),

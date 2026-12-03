@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 
 from config import MEMORY, RAW
+from core import calibrate
 from core.market import bet_verdict, blend, read_weight
 from core.polymarket import load_snapshot
 from core.tz import CT
@@ -29,6 +30,7 @@ def edges(pred: pd.DataFrame) -> pd.DataFrame:
     by_pair = {(r.date, frozenset(names[r.game_id])): r for r in pred.itertuples() if r.game_id in names}
     rows = []
     w = read_weight(MEMORY / "market_weight.json")  # how far the bot's number is moved from the market's (learned)
+    cal = calibrate.load(MEMORY / "calibration.json")  # learned from graded games: how far to trust the bot's goal totals (live.learn)
     for ev in events:
         ml = next((m for m in ev.get("markets", []) if m.get("sportsMarketType") == "moneyline"), None)
         if ml is None or not ml.get("gameStartTime"):
@@ -56,7 +58,7 @@ def edges(pred: pd.DataFrame) -> pd.DataFrame:
                 sides = [(f"Moneyline: {outs[0]}", p0, float(ask), mid), (f"Moneyline: {outs[1]}", 1 - p0, float(1 - bid), 1 - mid)]
             else:
                 line = float(m["line"])
-                po = float(total_over(g.lam_home, g.lam_away, line))
+                po = calibrate.apply(float(total_over(g.lam_home, g.lam_away, line)), cal, "total goals")
                 sides = [(f"Total {line:g}: Over", po, float(ask), mid), (f"Total {line:g}: Under", 1 - po, float(1 - bid), 1 - mid)]
             for label, prob, price, mkt in sides:
                 adj = float(blend(prob, mkt, w))

@@ -361,6 +361,13 @@ def update_decisions(st):
         dec["market_weight"] = weight(MEMORY / "market_weight.json", g.entry_prob, g.entry_price, g.result)
         if abs(dec["market_weight"] - old_w) > 0.05:
             print(f"Learner decision: market_weight {old_w:.2f} -> {dec['market_weight']:.2f} (n={len(g)} graded prices)")
+        # each kind of market (moneyline, spread, total, team total, player prop) also learns its own weight, the overall one
+        # standing in until that kind has history of its own
+        by = {}
+        for typ, d in g.groupby("type"):
+            slug = str(typ).lower().replace(" ", "_")
+            by[str(typ)] = weight(MEMORY / f"market_weight_{slug}.json", d.entry_prob, d.entry_price, d.result, default=dec["market_weight"])
+        dec["market_weight_by_type"] = by
     last = dec.get("last_update")
     if last and now_utc() - datetime.fromisoformat(last) < timedelta(days=6):
         return
@@ -418,7 +425,9 @@ def best_bets(edges: pd.DataFrame, dec: dict) -> pd.DataFrame:
     # price toward the model (weight learned from graded history), not the raw model number. The learned thresholds below
     # still judge the raw gap, and the anchored edge must stay positive.
     e["model_raw"], e["edge_raw"] = e.model_prob, e.edge
-    e["model_prob"] = blend(e.model_raw, e.price, dec.get("market_weight", DEFAULT_W))
+    w_all = dec.get("market_weight", DEFAULT_W)
+    w = e.type.map(dec.get("market_weight_by_type", {})).fillna(w_all).astype(float)  # each market kind's learned weight
+    e["model_prob"] = blend(e.model_raw, e.price, w)
     e["edge"] = e.model_prob - e.price
     # An edge bigger than MAX_TRUSTED_EDGE against a real market is usually a model miss.
     prop_floor = max(dec["min_edge_prop"], PROP_EDGE_FLOOR)
@@ -588,6 +597,9 @@ def report(st) -> pd.DataFrame:
     dec = st["decisions"]
     add("Decisions", "Market weight (0 = trust the price, 1 = trust the model)", None, "weight", dec.get("market_weight", DEFAULT_W), None,
         "fitted on graded prices; stakes and expected value use the model moved only this far from the market price")
+    for typ, wt in sorted(dec.get("market_weight_by_type", {}).items()):
+        add("Decisions", f"Market weight, {typ}", None, "weight", wt, dec.get("market_weight", DEFAULT_W),
+            "learned on this kind's graded prices (benchmark: the overall weight it starts from)")
     add("Decisions", "Min edge, game markets", None, "threshold", dec["min_edge_game"], None, "learned from results and CLV")
     add("Decisions", "Min edge, player props", None, "threshold", dec["min_edge_prop"], None, "learned from results and CLV")
     add("Decisions", "PrizePicks safety margin", None, "added to break-even", dec["pp_margin"], None,
