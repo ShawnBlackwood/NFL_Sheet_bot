@@ -59,7 +59,7 @@ def final_games() -> set:
 LOG_COLS = ["game_id", "date", "player_id", "player", "stat", "line", "p_over", "projection", "first_logged", "last_logged",
             "actual", "result"]
 GAME_COLS = ["game_id", "date", "away", "home", "p_home", "market_home", "first_logged", "last_logged", "result_home_win",
-             "tip_utc", "p_home0", "market_home0"]  # *0 = the bot's chance and the market's midpoint when first logged
+             "tip_utc", "p_home0", "market_home0", "exp_home", "exp_away", "act_home", "act_away"]  # exp_* = expected goals, act_* = final goals  # *0 = the bot's chance and the market's midpoint when first logged
 
 
 def log_predictions(proj, dists, pred, edges, stamp):
@@ -112,13 +112,15 @@ def log_predictions(proj, dists, pred, edges, stamp):
         if gid in set(gl.game_id):
             i = gl.index[gl.game_id == gid][0]
             if pd.isna(gl.loc[i, "result_home_win"]):
-                gl.loc[i, ["p_home", "last_logged", "tip_utc"]] = [r.p_home, stamp, up[gid]["start_utc"]]
+                gl.loc[i, ["p_home", "last_logged", "tip_utc", "exp_home", "exp_away"]] = [r.p_home, stamp, up[gid]["start_utc"],
+                                                                                      r.lam_home, r.lam_away]
                 if price == price:
                     gl.loc[i, "market_home"] = price
                     if pd.isna(gl.loc[i, "market_home0"]):
                         gl.loc[i, "market_home0"] = price
         else:
-            gl.loc[len(gl)] = [gid, r.date, r.away, r.home, r.p_home, price, stamp, stamp, np.nan, up[gid]["start_utc"], r.p_home, price]
+            gl.loc[len(gl)] = [gid, r.date, r.away, r.home, r.p_home, price, stamp, stamp, np.nan, up[gid]["start_utc"], r.p_home, price,
+                               r.lam_home, r.lam_away, np.nan, np.nan]
     return log, gl
 
 
@@ -135,9 +137,10 @@ def grade(log, gl):
             log.loc[i, ["actual", "result"]] = [np.nan, "VOID"]  # did not play
     tg = pd.read_csv(PROCESSED / "team_games.csv", dtype={"game_id": str})
     home = tg[(tg.home == 1) & (tg.played == True)].set_index("game_id")  # noqa: E712
-    for i, r in gl[gl.result_home_win.isna()].iterrows():
+    for i, r in gl[gl.result_home_win.isna() | gl.act_home.isna()].iterrows():
         if r.game_id in home.index:
-            gl.loc[i, "result_home_win"] = float(home.loc[r.game_id, "gf"] > home.loc[r.game_id, "ga"])
+            gf, ga = float(home.loc[r.game_id, "gf"]), float(home.loc[r.game_id, "ga"])
+            gl.loc[i, ["result_home_win", "act_home", "act_away"]] = [float(gf > ga), gf, ga]
     return log, gl
 
 
@@ -183,6 +186,55 @@ def division_tab(log, gl) -> pd.DataFrame:
         parts.append(divisions.table(pg, ["team"], {"Prop leans right": ("right", "conf")}, groups))
     parts = [p for p in parts if "Note" not in p.columns]
     return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame({"Note": ["Nothing graded yet."]})
+
+
+def type_tab(log, gl) -> pd.DataFrame:
+    """Accuracy by prediction type: game outcomes, every logged player line by stat, and the picker's slip legs by stat.
+    Totals and the puck line are graded from the expected goals logged before each game (from Dec 3, 2026)."""
+    from core import bytype
+    rows = []
+    g = gl[gl.result_home_win.notna() & gl.p_home.notna()]
+    if len(g):
+        p = g.p_home.astype(float)
+        rows.append(bytype.row("Live", "Outcome", "Game winner (moneyline)", bytype.lean_right(p, g.result_home_win.astype(float)),
+                               np.maximum(p, 1 - p), means="The team the bot gave over 50% won (overtime and shootouts count)"))
+    t = gl[gl.act_home.notna() & gl.exp_home.notna()] if "exp_home" in gl else gl.iloc[:0]
+    t = t[["exp_home", "exp_away", "act_home", "act_away"]].astype(float) if len(t) else t
+    if len(t):
+        from scipy.stats import poisson
+        lam, act = t.exp_home + t.exp_away, t.act_home + t.act_away
+        p_over = 1 - poisson.cdf(5, lam)
+        rows.append(bytype.row("Live", "Total goals", "Over/under 5.5", bytype.lean_right(p_over, (act > 5.5).astype(float)),
+                               np.maximum(p_over, 1 - p_over), (act - lam).abs(), "goals",
+                               "The side of 5.5 the bot's expected goals leaned matched the final (5.5 is the most common NHL line)"))
+        tt_lam = pd.concat([t.exp_home, t.exp_away], ignore_index=True)
+        tt_act = pd.concat([t.act_home, t.act_away], ignore_index=True)
+        p_tt = 1 - poisson.cdf(2, tt_lam)
+        rows.append(bytype.row("Live", "Team total", "Over/under 2.5 goals", bytype.lean_right(p_tt, (tt_act > 2.5).astype(float)),
+                               np.maximum(p_tt, 1 - p_tt), (tt_act - tt_lam).abs(), "goals",
+                               "The side of 2.5 the bot leaned for each team's goals matched the final"))
+        diff_lam, diff_act = t.exp_home - t.exp_away, t.act_home - t.act_away
+        fav_home = diff_lam >= 0
+        win_by2 = lambda a, b: float(sum(poisson.pmf(k, a) * poisson.cdf(k - 2, b) for k in range(2, 16)))  # noqa: E731
+        p_cover = np.array([win_by2(lh, la) if fh else win_by2(la, lh) for lh, la, fh in zip(t.exp_home, t.exp_away, fav_home)])
+        covered = np.where(fav_home, diff_act >= 2, diff_act <= -2).astype(float)
+        rows.append(bytype.row("Live", "Spread (puck line)", "Favourite -1.5", bytype.lean_right(p_cover, covered),
+                               np.maximum(p_cover, 1 - p_cover), (diff_act - diff_lam).abs(), "goals of margin",
+                               "The bot's lean on whether its favourite wins by 2+ matched the final (empty-net goals count)"))
+    pg = log[log.result.isin(["OVER", "UNDER"])].copy()
+    if len(pg):
+        pg["stat_name"] = pg.stat.map(STATS).fillna(pg.stat)
+        pg["right"] = bytype.lean_right(pg.p_over, (pg.result == "OVER").astype(float))
+        pg["conf"] = np.maximum(pg.p_over, 1 - pg.p_over)
+        pg["miss"] = (pg.actual.astype(float) - pg.projection.astype(float)).abs()
+        order = [STATS[k] for k in STATS if STATS[k] in set(pg.stat_name)]
+        rows += bytype.by_detail("Live", "Player props", pg, "stat_name", "right", "conf", "miss", {v: v.lower() for v in STATS.values()},
+                                 "The over/under side the bot leaned at its .5 line matched the box score", order)
+    legs = bytype.slip_legs(SLIPS_FILE, STATS)
+    if len(legs):
+        rows += bytype.by_detail("Live", "Picker slip legs", legs, "stat", "right", "conf", None, "",
+                                 "A leg the picker put in a placed slip hit")
+    return bytype.frame(rows)
 
 
 def clv_tab(gl) -> pd.DataFrame:
@@ -293,7 +345,7 @@ def run_picker(proj, dists, inbox, stamp, log):
 styling.configure(
     tab_colors={**{t: styling.rgb(0.16, 0.45, 0.82) for t in ("Best Bets", "Games vs Polymarket", "Book Lines", "Picker Slips")},
                 **{t: styling.rgb(0.93, 0.55, 0.13) for t in ("Game Predictions", "Player Projections", "Prop Ladders")},
-                **{t: styling.rgb(0.45, 0.47, 0.52) for t in ("Overview", "Backtest", "Prop Accuracy", "Accuracy by Division", "Model Comparison", "CLV Report", "Picker Feedback")}},
+                **{t: styling.rgb(0.45, 0.47, 0.52) for t in ("Overview", "Backtest", "Prop Accuracy", "Accuracy by Division", "Accuracy by Type", "Model Comparison", "CLV Report", "Picker Feedback")}},
     frozen_cols={"Player Projections": 1, "Prop Ladders": 1, "Book Lines": 1, "Games vs Polymarket": 1, "Game Predictions": 3, "Picker Slips": 2, "Picker Account": 2,
                  "Picker Legs": 1})
 
@@ -302,7 +354,7 @@ def publish_sheet(tabs):
     sh = gsheets.open_sheet(SPREADSHEET_ID)
     write_picker_tabs(sh, tabs, INBOX_TAB, INBOX_COLS, SLIPS_TAB, list(STATS.values()))
     order = ["Overview", "Best Bets", "Games vs Polymarket", "Book Lines", "Game Predictions", "Player Projections", "Prop Ladders", SLIPS_TAB, ACCOUNT_TAB, LEGS_TAB,
-             ACCURACY_TAB, "Accuracy by Division", "CLV Report", "Picker Feedback", "Backtest", "Model Comparison", INBOX_TAB]
+             ACCURACY_TAB, "Accuracy by Type", "Accuracy by Division", "CLV Report", "Picker Feedback", "Backtest", "Model Comparison", INBOX_TAB]
     ids = {ws.title: ws.id for ws in sh.worksheets()}
     sh.batch_update({"requests": [{"updateSheetProperties": {"properties": {"sheetId": ids[n], "index": i}, "fields": "index"}}
                                   for i, n in enumerate(order) if n in ids]})
@@ -328,7 +380,7 @@ def main():
         inbox = load_csv(LOCAL_INBOX, INBOX_COLS)
     slips, ledger, legs = run_picker(proj, dists, inbox, stamp, log)
     tabs = {**analysis, SLIPS_TAB: slips_tab(slips), ACCOUNT_TAB: account_tab(slips, ledger), LEGS_TAB: legs_tab(legs),
-            ACCURACY_TAB: accuracy_tab(log, gl), "Accuracy by Division": division_tab(log, gl), "CLV Report": clv_tab(gl), "Picker Feedback": feedback.tab(feedback.load(FEEDBACK_FILE))}
+            ACCURACY_TAB: accuracy_tab(log, gl), "Accuracy by Type": type_tab(log, gl), "Accuracy by Division": division_tab(log, gl), "CLV Report": clv_tab(gl), "Picker Feedback": feedback.tab(feedback.load(FEEDBACK_FILE))}
     for name, df in tabs.items():
         df.to_csv(OUTPUT / f"{name.lower().replace(' ', '_')}.csv", index=False)
     if configured:

@@ -172,6 +172,30 @@ def division_tab(log) -> pd.DataFrame:
                            divisions.pro_groups(divisions.NBA))
 
 
+def type_tab(log) -> pd.DataFrame:
+    """Accuracy by prediction type: every logged prop line by stat, the confident leans, and the picker's slip legs by stat.
+    This bot makes no game (winner, spread, total) predictions."""
+    from core import bytype
+    g = log[log.result.isin(["OVER", "UNDER"])].copy()
+    rows = []
+    if len(g):
+        g["stat_name"] = g.stat.map(STATS).fillna(g.stat)
+        g["right"] = bytype.lean_right(g.p_over, (g.result == "OVER").astype(float))
+        g["conf"] = np.maximum(g.p_over, 1 - g.p_over)
+        g["miss"] = (g.actual.astype(float) - g.projection.astype(float)).abs()
+        order = [STATS[k] for k in STATS if STATS[k] in set(g.stat_name)]
+        rows += bytype.by_detail("Live", "Player props", g, "stat_name", "right", "conf", "miss", {v: v.lower() for v in STATS.values()},
+                                 "The over/under side the bot leaned at the line matched the box score", order)
+        c = g[g.conf >= 0.58]
+        rows += bytype.by_detail("Live", "Player props · confident (58%+)", c, "stat_name", "right", "conf", "miss", {v: v.lower() for v in STATS.values()},
+                                 "Same, only lines where the bot gave its side 58% or more", order)
+    legs = bytype.slip_legs(SLIPS_FILE, STATS)
+    if len(legs):
+        rows += bytype.by_detail("Live", "Picker slip legs", legs, "stat", "right", "conf", None, "",
+                                 "A leg the picker put in a placed slip hit")
+    return bytype.frame(rows)
+
+
 def market_inputs(log):
     """Graded lines with the bot's first chance and the market's no-vig chance of Over when it was first logged. Only real
     two-sided books count: on a thin one (buy/sell gap over MAX_BOOK_SPREAD) the midpoint is a placeholder, and fitting on
@@ -336,7 +360,7 @@ def run_picker(proj, dists, injuries, inbox, stamp, log):
 styling.configure(
     tab_colors={**{t: styling.rgb(0.16, 0.45, 0.82) for t in ("Best Bets", "Props vs Polymarket", "Likely Overs", "Picker Slips")},
                 **{t: styling.rgb(0.93, 0.55, 0.13) for t in ("Player Projections", "Games")},
-                **{t: styling.rgb(0.45, 0.47, 0.52) for t in ("Overview", "Backtest", "Prop Accuracy", "Accuracy by Division", "Model Comparison", "CLV Report", "Picker Feedback")}},
+                **{t: styling.rgb(0.45, 0.47, 0.52) for t in ("Overview", "Backtest", "Prop Accuracy", "Accuracy by Division", "Accuracy by Type", "Model Comparison", "CLV Report", "Picker Feedback")}},
     frozen_cols={"Player Projections": 1, "Props vs Polymarket": 1, "Likely Overs": 1, "Picker Slips": 2, "Picker Account": 2,
                  "Picker Legs": 1})
 
@@ -347,7 +371,7 @@ def publish_sheet(analysis, picker_tabs):
     tabs = {**analysis, **picker_tabs}
     write_picker_tabs(sh, tabs, INBOX_TAB, INBOX_COLS, SLIPS_TAB, list(STATS.values()))
     order = ["Overview", "Best Bets", "Props vs Polymarket", "Likely Overs", "Player Projections", "Games", SLIPS_TAB, ACCOUNT_TAB, LEGS_TAB,
-             ACCURACY_TAB, "Accuracy by Division", "CLV Report", "Picker Feedback", "Backtest", "Model Comparison", INBOX_TAB]
+             ACCURACY_TAB, "Accuracy by Type", "Accuracy by Division", "CLV Report", "Picker Feedback", "Backtest", "Model Comparison", INBOX_TAB]
     ids = {ws.title: ws.id for ws in sh.worksheets()}
     sh.batch_update({"requests": [{"updateSheetProperties": {"properties": {"sheetId": ids[n], "index": i},
                                                              "fields": "index"}} for i, n in enumerate(order) if n in ids]})
@@ -377,7 +401,7 @@ def main():
         inbox = load_csv(LOCAL_INBOX, INBOX_COLS)
     slips, ledger, legs = run_picker(proj, dists, injuries, inbox, stamp, log)
     picker = {SLIPS_TAB: slips_tab(slips), ACCOUNT_TAB: account_tab(slips, ledger), LEGS_TAB: legs_tab(legs),
-              ACCURACY_TAB: accuracy_tab(log), "Accuracy by Division": division_tab(log), "CLV Report": clv_tab(log), "Picker Feedback": feedback.tab(feedback.load(FEEDBACK_FILE))}
+              ACCURACY_TAB: accuracy_tab(log), "Accuracy by Type": type_tab(log), "Accuracy by Division": division_tab(log), "CLV Report": clv_tab(log), "Picker Feedback": feedback.tab(feedback.load(FEEDBACK_FILE))}
     for name, df in {**analysis, **picker}.items():
         df.to_csv(OUTPUT / f"{name.lower().replace(' ', '_')}.csv", index=False)
     if configured:

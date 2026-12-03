@@ -39,7 +39,7 @@ STAT_COLUMNS = {  # Prop Board label -> player_games column (for grading)
 }
 TAB_ORDER = ["Overview", "Picker Slips", "Picker Account", "Lines Inbox", "Picker Legs", "Suggested Picks", "Picks Record", "Best Bets", "Game Predictions", "Polymarket Edges", PROJ_TAB, CHECKER_TAB, PROP_LOG_TAB,
              "Learning",
-             "Team Power", "Defense vs Position", "Injuries", "Model Accuracy", "Accuracy by Division", MODELS_TAB, LOG_TAB]
+             "Team Power", "Defense vs Position", "Injuries", "Model Accuracy", "Accuracy by Type", "Accuracy by Division", MODELS_TAB, LOG_TAB]
 PROJ_STATS = ["Pass Yards", "Pass TDs", "Pass Attempts", "Pass Completions", "Interceptions", "Pass+Rush Yds",
               "Rush Yards", "Rush Attempts", "Receptions", "Receiving Yards", "Targets", "Rush+Rec Yds", "Rush+Rec TDs"]
 
@@ -379,6 +379,84 @@ def division_tab():
             parts.append(divisions.table(s, ["team"], {"Suggested picks hit": ("right", "conf")}, groups))
     parts = [p for p in parts if "Note" not in p.columns]
     return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame({"Note": ["Nothing graded yet."]})
+
+
+def type_tab():
+    """Accuracy by prediction type: outcome, spread, total, team total and player props (by stat), from the bot's own game and
+    projection logs, its Suggested Picks, every Polymarket line it priced (near-even lines only), and the picker's slip legs."""
+    from core import bytype
+    rows = []
+    gp = MEMORY / "game_predictions.csv.gz"
+    g = pd.read_csv(gp) if gp.exists() else pd.DataFrame()
+    if len(g):
+        g = g[g.actual_margin.notna() & (g.source == "live")].copy()
+    mb = MEMORY / "market_bets.csv.gz"
+    m = pd.read_csv(mb) if mb.exists() else pd.DataFrame()
+    if len(m):
+        m = m[m.result.notna() & m.entry_prob.notna() & m.entry_price.between(0.30, 0.70)].drop_duplicates("market_id")
+        m["right"] = bytype.lean_right(m.entry_prob, m.result)
+        m["conf"] = np.maximum(m.entry_prob, 1 - m.entry_prob)
+    pm_means = "The side of a Polymarket line the bot gave over 50% hit (lines priced 30-70 cents only, so long-shot alternate lines don't pad it)"
+
+    def pm(kind):
+        return m[m.type == kind] if len(m) else m
+
+    if len(g):
+        y = np.where(g.actual_margin == 0, np.nan, (g.actual_margin > 0).astype(float))
+        rows.append(bytype.row("Live", "Outcome", "Game winner (bot's win chance)", bytype.lean_right(g.home_win_prob, y),
+                               np.maximum(g.home_win_prob, 1 - g.home_win_prob), means="The team the bot gave over 50% won"))
+    if len(pm("Moneyline")):
+        x = pm("Moneyline")
+        rows.append(bytype.row("Live", "Outcome", "Polymarket moneylines", x.right, x.conf, means=pm_means))
+    if len(g):
+        ats = np.where(g.vegas_spread.notna() & ((g.stats_margin - g.vegas_spread).abs() >= 0.5) & (g.actual_margin != g.vegas_spread),
+                       (np.sign(g.stats_margin - g.vegas_spread) == np.sign(g.actual_margin - g.vegas_spread)).astype(float), np.nan)
+        rows.append(bytype.row("Live", "Spread", "Stats model vs the Vegas spread", ats, None, (g.actual_margin - g.pred_margin).abs(), "points",
+                               "Where the stats-only margin differed from Vegas by half a point or more, the side it implied covered; "
+                               "miss = points the sheet's Fair Spread was off the final margin"))
+    if len(pm("Spread")):
+        x = pm("Spread")
+        rows.append(bytype.row("Live", "Spread", "Polymarket spreads", x.right, x.conf, means=pm_means))
+    if len(g):
+        ou = np.where(g.vegas_total.notna() & ((g.stats_total - g.vegas_total).abs() >= 0.5) & (g.actual_total != g.vegas_total),
+                      (np.sign(g.stats_total - g.vegas_total) == np.sign(g.actual_total - g.vegas_total)).astype(float), np.nan)
+        rows.append(bytype.row("Live", "Total points", "Stats model vs the Vegas total", ou, None, (g.actual_total - g.pred_total).abs(), "points",
+                               "Where the stats-only total differed from Vegas by half a point or more, its over/under side hit; miss = points the sheet's Fair Total was off the final total"))
+    if len(pm("Total")):
+        x = pm("Total")
+        rows.append(bytype.row("Live", "Total points", "Polymarket totals", x.right, x.conf, means=pm_means))
+    if len(g):
+        tt = pd.concat([((g.pred_total + g.pred_margin) / 2 - (g.actual_total + g.actual_margin) / 2).abs(),
+                        ((g.pred_total - g.pred_margin) / 2 - (g.actual_total - g.actual_margin) / 2).abs()])
+        rows.append(bytype.row("Live", "Team total", "Team points (bot's margin and total)", miss=tt, unit="points",
+                               means="How far each team's predicted points were from its final points"))
+    if len(pm("Team Total")):
+        x = pm("Team Total")
+        rows.append(bytype.row("Live", "Team total", "Polymarket team totals", x.right, x.conf, means=pm_means))
+    sp = MEMORY / "suggested_picks.csv.gz"
+    s = pd.read_csv(sp) if sp.exists() else pd.DataFrame()
+    if len(s):
+        s = s[s.result.isin(["HIT", "MISS"])].copy()
+        s["right"], s["conf"] = (s.result == "HIT").astype(float), s.lean_pct / 100
+        s["miss"] = (s.actual.astype(float) - s.projection.astype(float)).abs()
+        rows += bytype.by_detail("Live", "Player props · Suggested Picks", s, "stat", "right", "conf", "miss",
+                                 {k: k.lower() for k in s.stat.dropna().unique()}, "A Suggested Pick hit")
+    x = pm("Player Prop")
+    if len(x):
+        rows += bytype.by_detail("Live", "Player props · Polymarket lines", x, "s_stat", "right", "conf", means=pm_means)
+    pp = MEMORY / "prop_predictions.csv.gz"
+    if pp.exists():
+        q = pd.read_csv(pp, usecols=["stat", "projection", "actual", "source", "status"])
+        q = q[(q.source == "live") & (q.status == "graded") & q.actual.notna()].copy()
+        if len(q):
+            q["miss"] = (q.actual - q.projection).abs()
+            rows += bytype.by_detail("Live", "Player projections", q, "stat", None, miss="miss",
+                                     unit={k: k.lower() for k in q.stat.dropna().unique()},
+                                     means="How far every projected player's number was from the box score")
+    legs = bytype.slip_legs(MEMORY / "picker_slips.csv.gz")
+    if len(legs):
+        rows += bytype.by_detail("Live", "Picker slip legs", legs, "stat", "right", "conf", means="A leg the picker put in a placed slip hit")
+    return bytype.frame(rows)
 
 
 def overview_tab(report, manifest, week, prop_log):
@@ -734,6 +812,7 @@ def build():
         "Defense vs Position": dvp_tab(dvp),
         "Injuries": injury_tab(inj),
         "Model Accuracy": accuracy_tab(report),
+        "Accuracy by Type": type_tab(),
         "Accuracy by Division": division_tab(),
         MODELS_TAB: models_tab(stat_models, learner_state["decisions"]["pp_margin"]),
         LOG_TAB: log,
