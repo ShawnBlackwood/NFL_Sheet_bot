@@ -165,6 +165,26 @@ def accuracy_tab(log, gl) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def division_tab(log, gl) -> pd.DataFrame:
+    """Game winners and prop leans right %, by conference and division (a game counts for both teams' groups)."""
+    from core import divisions
+    groups = divisions.pro_groups(divisions.NHL)
+    g = gl[gl.result_home_win.notna()].copy()
+    g["right"] = ((g.p_home0.fillna(g.p_home).astype(float) > 0.5) == (g.result_home_win.astype(float) == 1)).astype(float)
+    g["conf"] = np.maximum(g.p_home0.fillna(g.p_home).astype(float), 1 - g.p_home0.fillna(g.p_home).astype(float))
+    parts = [divisions.table(g, ["home", "away"], {"Game winners right": ("right", "conf")}, groups)] if len(g) else []
+    pg = log[log.result.isin(["OVER", "UNDER"])].copy()
+    if len(pg) and (PROCESSED / "player_games.csv").exists():
+        t = pd.read_csv(PROCESSED / "player_games.csv", usecols=["game_id", "player_id", "team"], dtype=str, low_memory=False)
+        team = dict(zip(zip(t.game_id, t.player_id), t.team))
+        pg["team"] = [team.get((str(a), str(b))) for a, b in zip(pg.game_id, pg.player_id)]
+        pg["right"] = (np.sign(pg.p_over - 0.5) == np.sign((pg.result == "OVER").astype(float) - 0.5)).astype(float)
+        pg["conf"] = np.maximum(pg.p_over, 1 - pg.p_over)
+        parts.append(divisions.table(pg, ["team"], {"Prop leans right": ("right", "conf")}, groups))
+    parts = [p for p in parts if "Note" not in p.columns]
+    return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame({"Note": ["Nothing graded yet."]})
+
+
 def clv_tab(gl) -> pd.DataFrame:
     """Closing line value of the side the bot favoured when it first priced each game (midpoints, pre-game only)."""
     d = gl[gl.p_home0.notna() & gl.market_home0.notna() & gl.market_home.notna()].copy()
@@ -273,7 +293,7 @@ def run_picker(proj, dists, inbox, stamp, log):
 styling.configure(
     tab_colors={**{t: styling.rgb(0.16, 0.45, 0.82) for t in ("Best Bets", "Games vs Polymarket", "Book Lines", "Picker Slips")},
                 **{t: styling.rgb(0.93, 0.55, 0.13) for t in ("Game Predictions", "Player Projections", "Prop Ladders")},
-                **{t: styling.rgb(0.45, 0.47, 0.52) for t in ("Overview", "Backtest", "Prop Accuracy", "Model Comparison", "CLV Report", "Picker Feedback")}},
+                **{t: styling.rgb(0.45, 0.47, 0.52) for t in ("Overview", "Backtest", "Prop Accuracy", "Accuracy by Division", "Model Comparison", "CLV Report", "Picker Feedback")}},
     frozen_cols={"Player Projections": 1, "Prop Ladders": 1, "Book Lines": 1, "Games vs Polymarket": 1, "Game Predictions": 3, "Picker Slips": 2, "Picker Account": 2,
                  "Picker Legs": 1})
 
@@ -282,7 +302,7 @@ def publish_sheet(tabs):
     sh = gsheets.open_sheet(SPREADSHEET_ID)
     write_picker_tabs(sh, tabs, INBOX_TAB, INBOX_COLS, SLIPS_TAB, list(STATS.values()))
     order = ["Overview", "Best Bets", "Games vs Polymarket", "Book Lines", "Game Predictions", "Player Projections", "Prop Ladders", SLIPS_TAB, ACCOUNT_TAB, LEGS_TAB,
-             ACCURACY_TAB, "CLV Report", "Picker Feedback", "Backtest", "Model Comparison", INBOX_TAB]
+             ACCURACY_TAB, "Accuracy by Division", "CLV Report", "Picker Feedback", "Backtest", "Model Comparison", INBOX_TAB]
     ids = {ws.title: ws.id for ws in sh.worksheets()}
     sh.batch_update({"requests": [{"updateSheetProperties": {"properties": {"sheetId": ids[n], "index": i}, "fields": "index"}}
                                   for i, n in enumerate(order) if n in ids]})
@@ -308,7 +328,7 @@ def main():
         inbox = load_csv(LOCAL_INBOX, INBOX_COLS)
     slips, ledger, legs = run_picker(proj, dists, inbox, stamp, log)
     tabs = {**analysis, SLIPS_TAB: slips_tab(slips), ACCOUNT_TAB: account_tab(slips, ledger), LEGS_TAB: legs_tab(legs),
-            ACCURACY_TAB: accuracy_tab(log, gl), "CLV Report": clv_tab(gl), "Picker Feedback": feedback.tab(feedback.load(FEEDBACK_FILE))}
+            ACCURACY_TAB: accuracy_tab(log, gl), "Accuracy by Division": division_tab(log, gl), "CLV Report": clv_tab(gl), "Picker Feedback": feedback.tab(feedback.load(FEEDBACK_FILE))}
     for name, df in tabs.items():
         df.to_csv(OUTPUT / f"{name.lower().replace(' ', '_')}.csv", index=False)
     if configured:
