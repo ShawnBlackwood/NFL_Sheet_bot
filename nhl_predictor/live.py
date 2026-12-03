@@ -248,7 +248,10 @@ def clv_tab(gl) -> pd.DataFrame:
     entry = np.where(take_home, d.market_home0, 1 - d.market_home0)
     close = np.where(take_home, d.market_home, 1 - d.market_home)
     won = np.where(d.result_home_win.notna(), np.where(take_home, d.result_home_win == 1, d.result_home_win == 0), np.nan)
-    tune_rule(MEMORY / "bet_rule.json", p0, entry, won)  # weekly; the game log keeps midpoints, so those stand in for prices
+    # weekly; the game log keeps midpoints, so those stand in for prices (half the buy/sell gap cheaper than a real buy)
+    d_ord = np.argsort(d.first_logged.astype(str).values, kind="stable") if "first_logged" in d else np.arange(len(d))
+    adj = blend(p0, entry, read_weight(MEMORY / "market_weight.json"))
+    tune_rule(MEMORY / "bet_rule.json", p0[d_ord], entry[d_ord], won[d_ord], p_adj=adj[d_ord])
     t = clv_table(p0, entry, close, won, entry)
     return t if len(t) else pd.DataFrame({"Note": ["Not enough priced games yet."]})
 

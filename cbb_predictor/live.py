@@ -15,10 +15,11 @@ import pandas as pd
 
 import markets
 import model
+import core.market as core_market
 import upsets
 from config import HORIZON_DAYS, LEAGUES, MEMORY, OUTPUT, PROCESSED, SPREADSHEET_ID
 from core import calibrate, gsheets, styling, upset
-from core.market import best_bets_tab, clv_table, load_rule, tune_rule, weight
+from core.market import best_bets_tab, blend, clv_table, load_rule, read_weight, tune_rule, weight
 from markets import ET
 from core.tz import CT
 
@@ -70,14 +71,12 @@ def segment_tab(pred, league):
                          "Leader": np.where(d.p_home >= 0.5, d.home, d.away)})
 
 
-RULE_NOTE = ("Nothing passes the bet rule right now (a 6-12 point gap between the bot and the price, a price of 15-75 cents and a real "
-             "two-sided book). Check back after the next run.")
 LEAN_MIN = 0.70  # women's model leans: games where the bot gives one side at least this chance
 
 
 def league_bets_tab(edges, league_label):
     e = edges[edges.League == league_label] if len(edges) and "League" in edges else pd.DataFrame()
-    return best_bets_tab(e, lambda x: x.Game + " · " + x.Market, 3000, RULE_NOTE)
+    return best_bets_tab(e, lambda x: x.Game + " · " + x.Market, 3000, core_market.rule_note())
 
 
 def wcbb_bets_tab(edges, pred):
@@ -98,7 +97,7 @@ def wcbb_bets_tab(edges, pred):
             "Chance %": (100 * d.p_fav).round(1).values, "Type": "Model lean (no Polymarket price)"})
         bets = pd.concat([bets, leans], ignore_index=True)
     if bets.empty:
-        return pd.DataFrame({"Note": [RULE_NOTE + " No women's game has a side the bot gives 70% or more either."]})
+        return pd.DataFrame({"Note": [core_market.rule_note() + " No women's game has a side the bot gives 70% or more either."]})
     cols = ["Tip (CT)", "Pick", "Price ¢", "Chance %", "Edge (pts)", "Pays per $1", "Expected Return per $1", "Liquidity $", "Type"]
     return bets.reindex(columns=cols)
 
@@ -326,7 +325,10 @@ def clv_tab(log) -> pd.DataFrame:
     entry = np.where(take_home, d.market_home0, 1 - d.market_home0)
     close = np.where(take_home, d.market_home, 1 - d.market_home)
     won = np.where(d.act_margin.notna(), np.where(take_home, d.act_margin > 0, d.act_margin < 0), np.nan)
-    tune_rule(MEMORY / "bet_rule.json", p0, entry, won)  # weekly; the log keeps midpoints, so those stand in for prices
+    # weekly; the log keeps midpoints, so those stand in for prices (half the buy/sell gap cheaper than a real buy)
+    d_ord = np.argsort(d.first_logged.astype(str).values, kind="stable") if "first_logged" in d else np.arange(len(d))
+    adj = blend(p0, entry, read_weight(MEMORY / "market_weight.json"))
+    tune_rule(MEMORY / "bet_rule.json", p0[d_ord], entry[d_ord], won[d_ord], p_adj=adj[d_ord])
     t = clv_table(p0, entry, close, won, entry)
     return t if len(t) else pd.DataFrame({"Note": ["Not enough priced games yet."]})
 

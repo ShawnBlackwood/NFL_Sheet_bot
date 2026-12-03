@@ -70,24 +70,31 @@ def read_weight(path: Path, default: float = DEFAULT_W) -> float:
 
 
 # ---------------------------------------------------------------- the bet rule
-# Graded results (Nov 26, 2026: NBA 60 bets, NHL 10, college 161) showed every sheet predicting better than Polymarket
-# but losing money on its bets: ROI -29% (NBA), -13% (NHL), -10% (college). The losses came from two places:
-#   * heavy favourites (75-95 cents), where a win pays little and one miss wipes out several wins, and
-#   * very wide gaps between the bot and the market, which are more often a model miss than a mispriced line.
-# The only band that made money was a moderate gap (college: 6-10 points, +48% on 38 bets). So a side is only bet
-# when the bot's raw chance beats the price by BET_MIN_GAP to BET_MAX_GAP and the price is BET_MIN_PRICE to
-# BET_MAX_PRICE. Everything else is still shown and still graded, so the CLV Report keeps checking the rule.
-BET_MIN_GAP = float(os.environ.get("BET_MIN_GAP", 0.06))
+# History. Nov 26, 2026: graded bets lost money on heavy favourites and on very wide gaps, so the rule became "a 6-12 point
+# raw gap and a 15-75c price". Dec 3, 2026 audit: that rule still lost (NFL -20% on 347 bets; NBA +1-3% with a 90% range
+# through zero). Its flaws: it judged the bot's RAW chance, ignoring the market weight each bot learned (a bot that has learned
+# to trust the market made its biggest bets exactly where it trusts itself least); its weekly tuner picked the best of 48
+# settings on the same bets it then reported; and it let several lines on one game through, all riding on one call.
+# The rule now:
+#   * judges the ANCHORED edge: the chance after blending toward the market by the bot's learned weight, minus the buy price
+#     (BET_MIN_EDGE or more). A bot that has learned to trust the market gets few or no bets, automatically;
+#   * still refuses raw gaps over BET_MAX_GAP (more often a model miss) and prices outside BET_MIN_PRICE-BET_MAX_PRICE, and
+#     needs a real two-sided book;
+#   * is tuned on older graded bets and must also win on the newest ones it was not tuned on (tune_rule);
+#   * pauses itself when its own graded bets have clearly lost (90% range of the ROI below zero on RULE_MIN_N+ bets);
+#   * one bet per game in the Best Bets tabs (best_bets_tab).
+BET_MIN_EDGE = float(os.environ.get("BET_MIN_EDGE", 0.025))
+BET_MIN_GAP = float(os.environ.get("BET_MIN_GAP", 0.06))   # only used where a caller has no anchored chance (the old raw rule)
 BET_MAX_GAP = float(os.environ.get("BET_MAX_GAP", 0.12))
 BET_MIN_PRICE = float(os.environ.get("BET_MIN_PRICE", 0.15))
 BET_MAX_PRICE = float(os.environ.get("BET_MAX_PRICE", 0.75))
+PAUSED = False        # set by load_rule when the bot's own graded rule bets have clearly lost money
+PAUSE_NOTE = ""
 # A price only means something when the book is two-sided: most Polymarket player props are quoted with a buy price far
 # above the sell price (median gap 31 cents on 3,034 graded NBA lines). There the midpoint is a placeholder, not the
 # market's view: on lines with a gap of 10 cents or less the market beat the NBA bot (log loss 0.338 vs 0.354 at 6c,
 # fitted bot weight 0.25), while on all lines the junk midpoints made the bot look far better (0.45 vs 0.59, weight 1.0).
 MAX_BOOK_SPREAD = float(os.environ.get("MAX_BOOK_SPREAD", 0.10))
-BET_RULE_LABEL = (f"Bet rule: gap {100 * BET_MIN_GAP:g}-{100 * BET_MAX_GAP:g} pts, "
-                  f"price {100 * BET_MIN_PRICE:g}-{100 * BET_MAX_PRICE:g}c")
 
 
 def real_book(spread):
@@ -97,23 +104,33 @@ def real_book(spread):
     return ~(s > MAX_BOOK_SPREAD + 1e-9)
 
 
-def bet_ok(p_raw, price, spread=None):
-    """True where the side passes the bet rule. p_raw: the bot's own chance (before anchoring); price: cost to buy (0-1);
-    spread: the book's bid/ask gap (0-1), when known."""
+def _edge(p_raw, price, p_adj):
     p_raw, price = np.asarray(p_raw, float), np.asarray(price, float)
     gap = p_raw - price
-    return ((gap >= BET_MIN_GAP - 1e-9) & (gap <= BET_MAX_GAP + 1e-9) & (price >= BET_MIN_PRICE) & (price <= BET_MAX_PRICE)
-            & real_book(spread))
+    edge = gap if p_adj is None else np.asarray(p_adj, float) - price
+    lo = BET_MIN_GAP if p_adj is None else BET_MIN_EDGE
+    return gap, edge, lo
 
 
-def bet_verdict(p_raw, price, spread=None) -> list:
+def bet_ok(p_raw, price, spread=None, p_adj=None):
+    """True where the side passes the bet rule. p_raw: the bot's own chance; p_adj: the chance after anchoring to the market
+    (the edge is judged on it; without it the old raw-gap rule applies); price: cost to buy (0-1); spread: the book's
+    bid/ask gap (0-1), when known."""
+    gap, edge, lo = _edge(p_raw, price, p_adj)
+    price = np.asarray(price, float)
+    ok = ((edge >= lo - 1e-9) & (gap > 0) & (gap <= BET_MAX_GAP + 1e-9) & (price >= BET_MIN_PRICE) & (price <= BET_MAX_PRICE)
+          & real_book(spread))
+    return ok & (not PAUSED)
+
+
+def bet_verdict(p_raw, price, spread=None, p_adj=None) -> list:
     """'Bet' or the reason a side is not bet, for the sheets' Bet? column."""
+    gap, edge, lo = _edge(p_raw, price, p_adj)
+    price = np.asarray(price, float)
+    spreads = np.broadcast_to(np.asarray(spread if spread is not None else np.nan, float), price.shape)
     out = []
-    p_raw, price = np.asarray(p_raw, float), np.asarray(price, float)
-    spreads = np.broadcast_to(np.asarray(spread if spread is not None else np.nan, float), p_raw.shape)
-    for p, c, s in zip(p_raw, price, spreads):
-        gap = p - c
-        if not (p == p and c == c):
+    for g, e, c, s in zip(np.atleast_1d(gap), np.atleast_1d(edge), np.atleast_1d(price), np.atleast_1d(spreads)):
+        if not (g == g and c == c):
             out.append("")
         elif s > MAX_BOOK_SPREAD + 1e-9:
             out.append(f"No: thin market (buy/sell gap over {100 * MAX_BOOK_SPREAD:g}c)")
@@ -121,10 +138,14 @@ def bet_verdict(p_raw, price, spread=None) -> list:
             out.append(f"No: heavy favourite (over {100 * BET_MAX_PRICE:g}c)")
         elif c < BET_MIN_PRICE:
             out.append(f"No: long shot (under {100 * BET_MIN_PRICE:g}c)")
-        elif gap > BET_MAX_GAP + 1e-9:
+        elif g > BET_MAX_GAP + 1e-9:
             out.append(f"No: gap over {100 * BET_MAX_GAP:g} pts (likely model miss)")
-        elif gap < BET_MIN_GAP - 1e-9:
-            out.append("No: bot sides with the market" if gap <= 0 else f"No: gap under {100 * BET_MIN_GAP:g} pts")
+        elif g <= 0:
+            out.append("No: bot sides with the market")
+        elif e < lo - 1e-9:
+            out.append(f"No: edge after anchoring under {100 * lo:g} pts" if p_adj is not None else f"No: gap under {100 * lo:g} pts")
+        elif PAUSED:
+            out.append("No: bets paused (" + PAUSE_NOTE + ")")
         else:
             out.append("Bet")
     return out
@@ -135,71 +156,126 @@ EDGE_BINS = [(-1.0, 0.0, "Bot disagreed the other way"), (0.0, 0.03, "0-3 pts"),
 
 
 def rule_label() -> str:
-    return (f"Bet rule: gap {100 * BET_MIN_GAP:g}-{100 * BET_MAX_GAP:g} pts, "
-            f"price {100 * BET_MIN_PRICE:g}-{100 * BET_MAX_PRICE:g}c")
+    return (f"Bet rule: anchored edge {100 * BET_MIN_EDGE:g}+ pts, raw gap up to {100 * BET_MAX_GAP:g}, "
+            f"price {100 * BET_MIN_PRICE:g}-{100 * BET_MAX_PRICE:g}c" + (" (PAUSED)" if PAUSED else ""))
+
+
+def rule_note() -> str:
+    """The Best Bets tab's message when nothing passes."""
+    if PAUSED:
+        return f"Bets paused: {PAUSE_NOTE}. Sides are still priced and graded, and bets resume once the rule earns it back."
+    return (f"Nothing passes the bet rule right now (an edge of {100 * BET_MIN_EDGE:g}+ points after anchoring to the market, a raw gap "
+            f"under {100 * BET_MAX_GAP:g} points, a price of {100 * BET_MIN_PRICE:g}-{100 * BET_MAX_PRICE:g} cents and a real two-sided "
+            "book). Check back after the next run.")
+
+
+BET_RULE_LABEL = rule_label()
 
 
 # ------------------------------------------------------------------ the bet rule, tuned from each bot's own results
-RULE_GRID = {"min_gap": (0.03, 0.04, 0.06, 0.08), "max_gap": (0.10, 0.12, 0.15, 0.20), "max_price": (0.65, 0.75, 0.85)}
-RULE_MIN_N = 100       # graded bets a tuned rule needs before it replaces the default
-RULE_MIN_GAIN = 0.03   # and the ROI it must beat the default's by (3 points), so noise does not move it
+RULE_GRID = {"min_edge": (0.015, 0.025, 0.04, 0.06), "max_gap": (0.08, 0.12, 0.15), "max_price": (0.65, 0.75)}
+RULE_MIN_N = 100       # graded bets before a tuned rule can replace the default, or a losing record can pause betting
+RULE_MIN_GAIN = 0.03   # ROI a tuned rule must beat the default's by, on the newest bets it was NOT tuned on
+RULE_HOLDOUT = 0.3     # newest share of graded bets kept back to check the tuned rule
 RULE_EVERY_DAYS = 6
+DEFAULT_RULE = {"min_edge": 0.025, "max_gap": 0.12, "max_price": 0.75}
 
 
 def load_rule(path: Path) -> dict:
-    """Use the rule a bot tuned for itself (saved by tune_rule) unless the BET_* environment variables set one by hand."""
-    global BET_MIN_GAP, BET_MAX_GAP, BET_MAX_PRICE, BET_RULE_LABEL
-    if any(os.environ.get(k) for k in ("BET_MIN_GAP", "BET_MAX_GAP", "BET_MAX_PRICE")):
-        return {}
+    """Use the rule a bot tuned for itself (saved by tune_rule) unless the BET_* environment variables set one by hand;
+    pause betting when tune_rule found the bot's own rule bets clearly losing."""
+    global BET_MIN_EDGE, BET_MAX_GAP, BET_MAX_PRICE, BET_RULE_LABEL, PAUSED, PAUSE_NOTE
     try:
         r = json.loads(Path(path).read_text())
     except (OSError, ValueError):
         return {}
-    if r.get("tuned"):
-        BET_MIN_GAP, BET_MAX_GAP, BET_MAX_PRICE = r["min_gap"], r["max_gap"], r["max_price"]
-        BET_RULE_LABEL = rule_label()
+    if r.get("version", 1) < 2:  # a rule tuned on the old raw-gap scale does not apply to the anchored edge
+        return {}
+    if not any(os.environ.get(k) for k in ("BET_MIN_EDGE", "BET_MAX_GAP", "BET_MAX_PRICE")) and r.get("tuned"):
+        BET_MIN_EDGE, BET_MAX_GAP, BET_MAX_PRICE = r["min_edge"], r["max_gap"], r["max_price"]
+    PAUSED = bool(r.get("paused")) and not os.environ.get("BET_NO_PAUSE")
+    PAUSE_NOTE = r.get("pause_note", "")
+    BET_RULE_LABEL = rule_label()
     return r
 
 
-def tune_rule(path: Path, p0, price0, won, spread=None) -> dict:
-    """Once a week, look for the gap and price limits that would have made the most money on this bot's graded bets.
-    It replaces the default only with RULE_MIN_N+ bets inside it and an ROI at least RULE_MIN_GAIN better; otherwise the
-    default stays. Saved to `path` (JSON) and used by load_rule on the next run."""
+def _roi_band(roi, runs=2000, seed=7):
+    roi = np.asarray(roi, float)
+    if len(roi) < 2:
+        return (float("nan"), float("nan"))
+    rng = np.random.default_rng(seed)
+    m = roi[rng.integers(0, len(roi), (runs, len(roi)))].mean(axis=1)
+    return float(np.quantile(m, 0.05)), float(np.quantile(m, 0.95))
+
+
+def tune_rule(path: Path, p0, price0, won, spread=None, p_adj=None, force=False) -> dict:
+    """Once a week: look for the edge and price limits that would have made the most money on the older graded bets, and keep
+    them only if they also beat the default on the newest RULE_HOLDOUT of bets they never saw. Then grade the rule in use on
+    every graded bet: if it has clearly lost (90% range of its ROI below zero on RULE_MIN_N+ bets) betting pauses.
+    Rows must be in the order the bets were made. p_adj: anchored chances (default: p0). Saved to `path` for load_rule."""
     import datetime as _dt
     path = Path(path)
-    try:
-        old = json.loads(path.read_text())
-        age = (_dt.datetime.now(_dt.timezone.utc) - _dt.datetime.fromisoformat(old["at"])).days
-        if age < RULE_EVERY_DAYS:
-            return old
-    except (OSError, ValueError, KeyError):
-        pass
-    d = pd.DataFrame({"p": p0, "c": price0, "y": won, "s": spread if spread is not None else np.nan}).dropna(subset=["p", "c", "y"])
-    d = d[d.y.isin([0, 1]) & real_book(d.s.values)]
+    if not force:
+        try:
+            old = json.loads(path.read_text())
+            age = (_dt.datetime.now(_dt.timezone.utc) - _dt.datetime.fromisoformat(old["at"])).days
+            if age < RULE_EVERY_DAYS and old.get("version", 1) >= 2:
+                return old
+        except (OSError, ValueError, KeyError):
+            pass
+    d = pd.DataFrame({"p": p0, "a": p_adj if p_adj is not None else p0, "c": price0, "y": won,
+                      "s": spread if spread is not None else np.nan}).dropna(subset=["p", "a", "c", "y"])
+    d = d[d.y.isin([0, 1]) & real_book(d.s.values)].reset_index(drop=True)
     d["roi"] = np.where(d.y == 1, 1 / d.c - 1, -1)
-    gap = d.p - d.c
+    gap, edge = d.p - d.c, d.a - d.c
 
-    def score(lo, hi, cap):
-        m = (gap >= lo - 1e-9) & (gap <= hi + 1e-9) & (d.c >= BET_MIN_PRICE) & (d.c <= cap + 1e-9)
-        return int(m.sum()), float(d.roi[m].mean()) if m.any() else float("nan")
+    def mask(r, rows):
+        return ((edge >= r["min_edge"] - 1e-9) & (gap > 0) & (gap <= r["max_gap"] + 1e-9) & (d.c >= BET_MIN_PRICE)
+                & (d.c <= r["max_price"] + 1e-9) & rows)
 
-    n0, roi0 = score(0.06, 0.12, 0.75)
-    floor = (roi0 if roi0 == roi0 else -1.0) + RULE_MIN_GAIN
-    best = None
-    for lo in RULE_GRID["min_gap"]:
+    cut = int(len(d) * (1 - RULE_HOLDOUT))
+    train, test, every = d.index < cut, d.index >= cut, d.index >= 0
+    best, base_test = None, mask(DEFAULT_RULE, test)
+    base_roi = float(d.roi[base_test].mean()) if base_test.any() else float("nan")
+    for lo in RULE_GRID["min_edge"]:
         for hi in RULE_GRID["max_gap"]:
             for cap in RULE_GRID["max_price"]:
-                n, roi = score(lo, hi, cap)
-                if n >= RULE_MIN_N and roi == roi and roi > floor and (best is None or roi > best["roi"]):
-                    best = {"min_gap": lo, "max_gap": hi, "max_price": cap, "n": n, "roi": roi, "tuned": True}
-    if best is None:
-        best = {"min_gap": 0.06, "max_gap": 0.12, "max_price": 0.75, "n": n0, "roi": roi0, "tuned": False}
-    out = {**best, "graded": int(len(d)), "default_n": n0, "default_roi": roi0 if roi0 == roi0 else None,
-           "at": _dt.datetime.now(_dt.timezone.utc).isoformat()}
-    out = {k: (None if isinstance(v, float) and v != v else v) for k, v in out.items()}
+                r = {"min_edge": lo, "max_gap": hi, "max_price": cap}
+                m = mask(r, train)
+                if m.sum() < RULE_MIN_N * (1 - RULE_HOLDOUT):
+                    continue
+                roi = float(d.roi[m].mean())
+                if best is None or roi > best["train_roi"]:
+                    best = {**r, "train_n": int(m.sum()), "train_roi": roi}
+    tuned = False
+    if best is not None:
+        mt = mask(best, test)
+        best["check_n"], best["check_roi"] = int(mt.sum()), float(d.roi[mt].mean()) if mt.any() else float("nan")
+        tuned = (best["check_n"] >= 30 and best["check_roi"] > 0
+                 and best["check_roi"] >= (base_roi if base_roi == base_roi else -1.0) + RULE_MIN_GAIN)
+    rule = {k: best[k] for k in DEFAULT_RULE} if tuned else dict(DEFAULT_RULE)
+    m = mask(rule, every)
+    n, roi = int(m.sum()), float(d.roi[m].mean()) if m.any() else float("nan")
+    lo90, hi90 = _roi_band(d.roi[m].values)
+    paused = n >= RULE_MIN_N and hi90 == hi90 and hi90 < 0
+    note = f"its {n} graded bets returned {100 * roi:+.0f}% (90% range {100 * lo90:+.0f}% to {100 * hi90:+.0f}%)" if n else ""
+    out = {**rule, "tuned": tuned, "version": 2, "n": n, "roi": roi, "roi_90": [lo90, hi90], "paused": bool(paused),
+           "pause_note": note if paused else "", "graded": int(len(d)), "default_check_roi": base_roi,
+           "candidate": best, "at": _dt.datetime.now(_dt.timezone.utc).isoformat()}
+
+    def clean(v):
+        if isinstance(v, float) and v != v:
+            return None
+        if isinstance(v, dict):
+            return {k: clean(x) for k, x in v.items()}
+        if isinstance(v, list):
+            return [clean(x) for x in v]
+        return v
+    out = clean(out)
     path.write_text(json.dumps(out))
-    print(f"Bet rule: {'tuned to' if best['tuned'] else 'default kept,'} gap {100 * best['min_gap']:g}-{100 * best['max_gap']:g} pts, "
-          f"price up to {100 * best['max_price']:g}c ({out['n']} graded bets inside, ROI {out['roi']})")
+    print(f"Bet rule: {'tuned to' if tuned else 'default kept,'} anchored edge {100 * rule['min_edge']:g}+ pts, raw gap up to "
+          f"{100 * rule['max_gap']:g}, price up to {100 * rule['max_price']:g}c; {n} graded bets inside, ROI {roi:+.3f}"
+          + (" -> PAUSED" if paused else ""))
     return out
 
 
@@ -231,7 +307,7 @@ def clv_table(p0, price0, close_fair, result=None, entry_fair=None) -> pd.DataFr
                      "Graded": len(g), "Won %": round(100 * g.y.mean(), 1) if len(g) else np.nan,
                      "ROI at entry price %": round(100 * float(np.mean(np.where(g.y == 1, 1 / g.price0 - 1, -1))), 1) if len(g) else np.nan})
     # The bet rule against everything else: the rule is only worth keeping if its rows beat the rest here.
-    ok = bet_ok(d.p0, d.price0)
+    ok = np.asarray(bet_ok(d.p0, d.price0), bool)  # raw chances here (no anchored ones are kept with the CLV history)
     for mask, label in ((ok, rule_label()), (~ok, "Outside the bet rule")):
         s = d[mask]
         if s.empty:
@@ -262,6 +338,10 @@ def best_bets_tab(edges: pd.DataFrame, pick, min_liquidity: float, empty_note: s
     e = edges[edges["Bet?"].eq("Bet") & (edges["Liquidity $"].fillna(0) >= min_liquidity)].copy()
     if e.empty:
         return pd.DataFrame({"Note": [empty_note]})
+    # one bet per game (per player for props): several lines on one game all ride on the same call
+    key = "game_id" if "game_id" in e else ("player_id" if "player_id" in e else None)
+    if key:
+        e = e.sort_values("Edge (pts)", ascending=False).drop_duplicates(key)
     e["Pick"] = pick(e)
     e = e.sort_values(["tip_utc", "Edge (pts)"], ascending=[True, False])
     return pd.DataFrame({

@@ -43,7 +43,7 @@ MIN_GAIN = 0.001         # required average improvement in log score per predict
 RETUNE_EVERY = timedelta(days=6)
 PROMOTE_MARGIN = 0.01    # a setting must beat the default's error by at least 1% ...
 PROMOTE_T = 2.0          # ... and the gain must be statistically clear (paired t-stat on held-out games)
-from core.market import DEFAULT_W, bet_ok, blend, clv_table, pair_spread, weight  # noqa: E402
+from core.market import DEFAULT_W, bet_ok, blend, clv_table, load_rule, pair_spread, tune_rule, weight  # noqa: E402
 
 MAX_TRUSTED_EDGE = 0.15  # bigger gaps vs the market are far more often model error than opportunity
 # Best Bets are stricter. On Week 11 Sunday (367 pre-game prices with 3+ points of edge) the bigger the
@@ -368,6 +368,11 @@ def update_decisions(st):
             slug = str(typ).lower().replace(" ", "_")
             by[str(typ)] = weight(MEMORY / f"market_weight_{slug}.json", d.entry_prob, d.entry_price, d.result, default=dec["market_weight"])
         dec["market_weight_by_type"] = by
+        # the shared bet rule, judged on the anchored edge, checked on the newest bets and paused if clearly losing
+        r = g.drop_duplicates("market_id").sort_values("first_seen", kind="stable")
+        wt = r.type.astype(str).map(by).fillna(dec["market_weight"]).astype(float)
+        tune_rule(MEMORY / "bet_rule.json", r.entry_prob.values, r.entry_price.values, r.result.astype(float).values,
+                  p_adj=blend(r.entry_prob, r.entry_price, wt))
     last = dec.get("last_update")
     if last and now_utc() - datetime.fromisoformat(last) < timedelta(days=6):
         return
@@ -415,7 +420,7 @@ def update_decisions(st):
 
 
 def best_bets(edges: pd.DataFrame, dec: dict) -> pd.DataFrame:
-    """Bets that clear the learned edge threshold, one per game and market type, sized by
+    """Bets that clear the learned edge threshold, one per game, sized by
     fractional Kelly and capped per bet and in total."""
     if edges.empty:
         return pd.DataFrame()
@@ -431,10 +436,11 @@ def best_bets(edges: pd.DataFrame, dec: dict) -> pd.DataFrame:
     e["edge"] = e.model_prob - e.price
     # An edge bigger than MAX_TRUSTED_EDGE against a real market is usually a model miss.
     prop_floor = max(dec["min_edge_prop"], PROP_EDGE_FLOOR)
-    # The shared bet rule (core.market): a 6-12 pt raw gap, a 15-75c price and a real two-sided book. It applies on top
+    # The shared bet rule (core.market): an anchored edge of 2.5+ pts, a raw gap up to 12, a 15-75c price, a real two-sided book, paused when clearly losing. It applies on top
     # of the NFL bot's own learned thresholds.
     spread = pair_spread(e.market_id, e.price) if "market_id" in e else None
-    ok = bet_ok(e.model_raw, e.price, spread) & (e.edge_raw <= MAX_BET_EDGE) & (e.edge >= 0.01) & (
+    load_rule(MEMORY / "bet_rule.json")
+    ok = bet_ok(e.model_raw, e.price, spread, p_adj=e.model_prob) & (e.edge_raw <= MAX_BET_EDGE) & (e.edge >= 0.01) & (
         (game & (e.edge_raw >= dec["min_edge_game"]) & (e.liquidity >= POLYMARKET_MIN_LIQUIDITY)) |
         (~game & (e.edge_raw >= prop_floor) & (e.liquidity >= PROP_MIN_LIQUIDITY_BEST)))
     e = e[ok].copy()
@@ -443,7 +449,7 @@ def best_bets(edges: pd.DataFrame, dec: dict) -> pd.DataFrame:
     e["kelly"] = (e.model_prob - e.price) / (1 - e.price)
     e["stake"] = np.minimum(dec["kelly_fraction"] * e.kelly, dec["max_stake"])
     e["ev"] = e.stake * e.edge / e.price
-    e = e.sort_values("ev", ascending=False).drop_duplicates(["game_id", "type"])
+    e = e.sort_values("ev", ascending=False).drop_duplicates("game_id")  # one bet per game: every line on it rides on one call
     e["stake"] = e.stake * min(1.0, dec["max_exposure"] / max(e.stake.sum(), 1e-9))
     return e.head(12).reset_index(drop=True)
 
