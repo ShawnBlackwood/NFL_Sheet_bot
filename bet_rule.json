@@ -1,1 +1,1 @@
-{"min_gap": 0.06, "max_gap": 0.12, "max_price": 0.75, "n": 26, "roi": 0.2307427923310978, "tuned": false, "graded": 58, "default_n": 26, "default_roi": 0.2307427923310978, "at": "2026-12-03T08:22:54.318050+00:00"}
+{"min_edge": 0.025, "max_gap": 0.12, "max_price": 0.75, "tuned": false, "version": 2, "n": 29, "roi": 0.34528192862970164, "roi_90": [-0.054599519681570216, 0.7065894230532846], "paused": false, "pause_note": "", "graded": 58, "default_check_roi": 0.225301092410727, "candidate": null, "at": "2026-12-03T13:01:52.390999+00:00"}
