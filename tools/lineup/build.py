@@ -14,6 +14,9 @@ Calls
   My pick  the model clears the break-even by a real margin (and, for college spreads, the bot and BPI agree on the side)
   Lean     a smaller edge
   Pass     no edge
+  Risk pick  a pick the model gives under 60%: worth it on price, but it loses often
+  Alternatives  under each pick, the same bet at Polymarket's other lines: the safer and the riskier (bigger payout) versions,
+           each marked Viable (the model is at least as sure as the price; a long shot under 35%), Not viable, or Can't add (99%+)
   Lock     shown beside any call: the model and the market both rate it very likely and the model still likes the price, or for a
            college spread, the bot and BPI both clear the line by a wide margin
 Anchor (shown beside any game): the surest Polymarket leg on it, priced 90-99% (Polymarket won't add a 99%+ market to a slip),
@@ -480,6 +483,50 @@ def anchor(sides):
     return dict(pick=pick, p=min(round(100 * p, 1), 99.9), mkt=round(100 * be, 1))
 
 
+def family(text):
+    """What kind of line a side is, so the same bet at other lines can be found: a team's spread, or one direction of one total."""
+    t = re.sub(r" \(about [^)]*\)| \([-+]\d+\)", "", text)
+    m = re.match(r"^(Over|Under) (\d+(?:\.\d+)?)(?: (.*))?$", t)
+    if m:
+        what = (m.group(3) or "").strip()
+        what = "" if what in ("", "total", "goals") else what
+        return ("total", m.group(1), what), float(m.group(2))
+    m = re.match(r"^(.*) ([-+]\d+(?:\.\d+)?)$", t)
+    if m:
+        return ("spread", norm_txt(m.group(1)).strip()), float(m.group(2))
+    return None, None
+
+
+RISK_PICK = .60  # a pick the model gives under 60% is a risk pick: worth it on price, but it loses often
+
+
+def alternatives(pick, p, be, sides, n=5):
+    """The same bet at the other lines Polymarket lists: each with the model's chance, its price, whether it is the safer or the
+    riskier (bigger payout) version, and whether it is viable on a slip."""
+    fam, line = family(pick)
+    if not fam:
+        return []
+    seen, out = set(), []
+    for text, q, price, _ in sides:
+        f, ln = family(text)
+        if f != fam or ln is None or abs(ln - line) < 1e-9 or ln in seen or (fam[0] == "spread" and abs(ln - line) > 10):
+            continue
+        seen.add(ln)
+        if price >= .99:
+            slip = "Can't add (99%+)"
+        elif q - price >= -.01:
+            slip = "Viable" if q >= .35 else "Viable, long shot"
+        else:
+            slip = "Not viable (no edge)"
+        out.append(dict(pick=text, line=ln, p=round(100 * q, 1), mkt=round(100 * price, 1),
+                        kind="Risk alternative" if price < be else "Safer alternative", slip=slip))
+    out.sort(key=lambda a: abs(a["line"] - line))
+    out = sorted(out[:n], key=lambda a: -a["mkt"])
+    for a in out:
+        a.pop("line")
+    return out
+
+
 # ---------------------------------------------------------------- calls
 
 def call(cands, sport):
@@ -555,7 +602,10 @@ def build(day):
         line = (r.details if isinstance(r.details, str) else "") + (f" · O/U {r.ou:g}" if r.ou else "")
         games.append(dict(sport=lbl, t=r.ct.strftime("%-I:%M %p"), m=r.ct.hour * 60 + r.ct.minute, away=r.away, home=r.home, line=line,
                           model=model, pick=c["pick"], p=round(100 * c["p"]), mkt=None if c["be"] is None else round(100 * c["be"]),
-                          tier=c["tier"], lock=c["lock"], note=note, anchor=anchor(extra)))
+                          tier=c["tier"], lock=bool(c["lock"]), note=note, anchor=anchor(extra),
+                          risk=bool(c["tier"] == "My pick" and c["p"] < RISK_PICK),
+                          alts=alternatives(c["pick"], c["p"], c["be"] if c["be"] is not None else .5, extra)
+                          if (c["tier"] in ("My pick", "Lean") or c["lock"]) else []))
     return games
 
 
@@ -581,6 +631,9 @@ if __name__ == "__main__":
     print(f"{len(g)} games, {len(picks)} picks, {sum(x['lock'] for x in g)} locks, {sum(bool(x['anchor']) for x in g)} anchors -> {a.out}")
     for x in picks:
         print(f"  {x['t']:>8}  {x['pick']}  ({x['p']}% vs {x['mkt']}%){'  LOCK' if x['lock'] else ''}")
+    for x in g:
+        for a_ in x["alts"]:
+            print(f"    alt [{x['pick']}] {a_['pick']}: {a_['p']}% vs {a_['mkt']}%  {a_['kind']}  {a_['slip']}")
     for x in g:
         if x["anchor"]:
             print(f"  anchor {x['t']:>8}  {x['anchor']['pick']}  ({x['anchor']['p']}% vs {x['anchor']['mkt']}%)  [{x['away']} at {x['home']}]")

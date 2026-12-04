@@ -80,6 +80,20 @@ table{font-size:13px}th,td{padding:6px 4px}.stack thead{display:none}.stack tr{d
 .lk svg{width:11px;height:13px}
 .pk .lk{font-size:12px}
 .tick.lkd::after{content:"";position:absolute;left:50%;top:-7px;width:6px;height:6px;margin-left:-3px;border-radius:50%;background:#e0b400}
+.rk{display:inline-block;font-size:12px;font-weight:800;padding:2px 8px;border-radius:3px;white-space:nowrap;vertical-align:2px;margin-left:8px;border:1.5px dashed var(--red);color:var(--red)}
+.ladder{margin-top:10px;font-size:13px;width:100%;max-width:560px}
+.ladder td,.ladder th{padding:4px 6px;border-bottom:1px solid var(--rule)}
+.ladder th{border-bottom:1px solid var(--ink);font-size:12px}
+.ladder tr.main td{font-weight:700}
+.ladder .ok{color:light-dark(#11713a,#5fd08a);font-weight:600}
+.ladder .no{color:var(--grey)}
+.ladder .ra{color:var(--red);font-weight:600}
+details.alts{margin-top:6px}
+details.alts summary{cursor:pointer;font-size:13px;font-weight:600;min-height:32px;display:flex;align-items:center}
+.dep{align-items:start}.dep .tm{padding-top:2px}.dep .meter{padding-top:6px}
+.ladder td,.ladder th{white-space:nowrap}
+.ladder td:last-child{white-space:normal}
+@media(max-width:600px){.ladder td,.ladder th{padding:4px 3px;font-size:12px}.dep{grid-template-columns:3.6em minmax(0,1fr)}.dep .tm{font-size:16px}.dep .tm small{display:none}}
 .stamp{font-size:13px;color:var(--grey);margin-top:10px}
 .empty{padding:24px 0;color:var(--grey)}
 </style>
@@ -102,7 +116,7 @@ table{font-size:13px}th,td{padding:6px 4px}.stack thead{display:none}.stack tr{d
 
 <section class="band"><div class="wrap">
   <h2>My picks and locks, in start order</h2>
-  <p class="sub"><span class="lk">LOCKICON Lock</span> marks the surest plays: the model and the market both rate them very likely and the price is still fair, or for a college spread, the bot and ESPN both clear the line by 4+ points. The red bar is the model's chance. The black mark is what the line needs to break even: about 52% at standard −110 juice, or the Polymarket price.</p>
+  <p class="sub"><span class="rk" style="margin-left:0">Risk pick</span> means the model gives it under 60%: it's worth it on price but loses often. Under each pick, <b>Other lines</b> lists the same bet at Polymarket's other lines. A <b>safer</b> alternative hits more often and pays less. A <span style="color:var(--red);font-weight:600">risk alt.</span> (risk alternative) pays more and hits less. <b>Viable</b> means the model is at least as sure as the price, so it's fine on a slip. <b>Can't add</b> means it's priced at 99% or higher. <span class="lk">LOCKICON Lock</span> marks the surest plays: the model and the market both rate them very likely and the price is still fair, or for a college spread, the bot and ESPN both clear the line by 4+ points. The red bar is the model's chance. The black mark is what the line needs to break even: about 52% at standard −110 juice, or the Polymarket price.</p>
   <div class="board" id="mine"></div>
 </div></section>
 
@@ -129,7 +143,14 @@ table{font-size:13px}th,td{padding:6px 4px}.stack thead{display:none}.stack tr{d
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const D=JSON.parse(document.getElementById("data").textContent);const G=D.games;
 const LOCK='<svg viewBox="0 0 11 13" aria-hidden="true"><rect x="0.5" y="5.5" width="10" height="7" rx="1.5" fill="currentColor"/><path d="M2.8 5.5V3.8a2.7 2.7 0 0 1 5.4 0v1.7" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>';
-const lk=g=>g.lock?`<span class="lk" title="Lock">${LOCK}Lock</span>`:"";
+const lk=g=>(g.lock?`<span class="lk" title="Lock">${LOCK}Lock</span>`:"")+(g.risk?`<span class="rk" title="The model gives it under 60%">Risk pick</span>`:"");
+const ladder=g=>{
+  if(!g.alts||!g.alts.length)return "";
+  const rows=[{pick:g.pick,p:g.p,mkt:g.mkt,kind:"This pick",slip:"",main:1},...g.alts].sort((a,b)=>(b.mkt??0)-(a.mkt??0));
+  const cls=s=>s.startsWith("Viable")?"ok":"no";
+  const lbl=t=>{const m=t.match(/^(Over|Under) [\d.]+/);if(m)return m[0];const n=t.match(/[-+][\d.]+$/);return n?n[0]:t};
+  const kd=k=>k==="Risk alternative"?"Risk alt.":k==="Safer alternative"?"Safer":"This pick";
+  return `<details class="alts" open><summary>Other lines: ${g.alts.filter(a=>a.slip.startsWith("Viable")).length} of ${g.alts.length} viable for a slip</summary><div class="scroll"><table class="ladder"><thead><tr><th>Line</th><th class="n">Model</th><th class="n">Price</th><th>Type</th><th>Slip</th></tr></thead><tbody>${rows.map(a=>`<tr class="${a.main?"main":""}"><td title="${esc(a.pick)}">${esc(lbl(a.pick))}</td><td class="n">${a.p}%</td><td class="n">${a.mkt!=null?a.mkt+"%":"–"}</td><td class="${a.kind==="Risk alternative"?"ra":""}">${kd(a.kind)}</td><td class="${cls(a.slip)}">${a.main?"Main pick":esc(a.slip)}</td></tr>`).join("")}</tbody></table></div></details>`};
 document.querySelectorAll(".sub .lk").forEach(e=>e.innerHTML=e.innerHTML.replace("LOCKICON",LOCK));
 const SPORTS=["Soccer","Women's college hoops","Men's college hoops","College football","NFL","NBA","NHL"].filter(s=>D.games.some(g=>g.sport===s));
 const START=Math.min(3*60,...G.map(g=>g.m))-30, END=Math.max(22*60+30,...G.map(g=>g.m+30));
@@ -158,7 +179,7 @@ const short=s=>s.replace(/ (Golden Eagles|Musketeers|Seahawks|Panthers|Tigers|Ch
 document.getElementById("mine").innerHTML=mine.length?"":`<div class="empty">No picks clear the bar today.</div>`;if(mine.length)document.getElementById("mine").innerHTML=mine.map(g=>{
   const be=g.mkt;
   return `<div class="dep"><div class="tm">${esc(g.t.replace(" AM","a").replace(" PM","p"))}<small>${esc(g.sport)}</small></div>
-  <div><div class="pk">${esc(g.pick)}${lk(g)}</div><div class="mu">${esc(short(g.away))} at ${esc(short(g.home))} · ${esc(g.model)}</div>${g.note?`<div class="nt">${esc(g.note)}</div>`:""}</div>
+  <div><div class="pk">${esc(g.pick)}${lk(g)}</div><div class="mu">${esc(short(g.away))} at ${esc(short(g.home))} · ${esc(g.model)}</div>${g.note?`<div class="nt">${esc(g.note)}</div>`:""}${ladder(g)}</div>
   <div class="meter"><b>${g.p}%</b> model${be!=null?` · needs <b>${be}%</b>`:""}<div class="bar"><div class="b" style="width:${g.p}%"></div>${be!=null?`<div class="m" style="left:${be}%"></div>`:""}</div></div></div>`}).join("");
 const TAG={"My pick":"mp","Lean":"ln","Pass":"ps"};
 const AN=G.filter(g=>g.anchor);
