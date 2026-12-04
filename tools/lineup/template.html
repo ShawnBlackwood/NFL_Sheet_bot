@@ -128,10 +128,10 @@ details.alts summary{cursor:pointer;font-size:13px;font-weight:600;min-height:32
 
 <section class="band"><div class="wrap">
   <h2>Player props</h2>
-  <p class="sub" id="psub">NBA props are priced against Polymarket's live player-prop markets. Only lines with a real two-sided book count, and most of Polymarket's prop ladders have none. <b>My pick</b> needs the model 4+ points above the price, and <b>Lean</b> 2+. Gaps over 8 points are left out, since they are more often a model miss. Each pick lists the player's other priced lines as alternatives, using the same Safer, Risk alt. and Slip labels as above. <b>Model leans</b> are the strongest calls on lines with no usable price: NBA lines from Polymarket's ladder nearest the player's projection, and NHL lines the bot sets itself. Check the line in the app before adding one.</p>
+  <p class="sub" id="psub">Props get their own bar for a slip, and two checks have to agree. <b>The hit chance</b> is how often the bot expects the prop to hit, corrected by its graded record. <b>The projection</b> is the bot's number for the player, which has to land on the same side of the line. <b>Viable</b>: 60–95% to hit, with the projection clearing the line by a cushion (1.5 points, 0.75 rebounds or assists, 0.4 threes). <b>Viable, thin</b>: 55%+ with the projection on the right side but close to the line. <b>Not viable</b>: under 55%, the price is above the chance, or the projection says the other side. A pick its own projection contradicts is dropped to a Lean. NBA props are priced against Polymarket's live prop markets, counting only lines with a real two-sided book. Gaps over 8 points are left out, since they are more often a model miss. <b>Model leans</b> are lines with no usable price that pass both checks: NBA lines from Polymarket's ladder nearest the player's projection, and NHL lines the bot sets itself. Check the line in the app before adding one.</p>
   <div class="board" id="pmine"></div>
   <p class="sub" style="margin-top:20px"><b>Model leans</b>: no usable price, so they are not graded against the market.</p>
-  <div class="scroll"><table class="stack" id="plean"><thead><tr><th>Time</th><th>Game</th><th>Prop</th><th class="n">Model</th><th class="n">Projection</th><th>Note</th></tr></thead><tbody></tbody></table></div>
+  <div class="scroll"><table class="stack" id="plean"><thead><tr><th>Time</th><th>Game</th><th>Prop</th><th class="n">Model</th><th class="n">Projection</th><th>Slip</th><th>Note</th></tr></thead><tbody></tbody></table></div>
 </div></section>
 
 <section class="band"><div class="wrap">
@@ -154,11 +154,11 @@ const LOCK='<svg viewBox="0 0 11 13" aria-hidden="true"><rect x="0.5" y="5.5" wi
 const lk=g=>(g.lock?`<span class="lk" title="Lock">${LOCK}Lock</span>`:"")+(g.risk?`<span class="rk" title="The model gives it under 60%">Risk pick</span>`:"");
 const ladder=g=>{
   if(!g.alts||!g.alts.length)return "";
-  const rows=[{pick:g.pick,p:g.p,mkt:g.mkt,kind:"This pick",slip:"",main:1},...g.alts].sort((a,b)=>(b.mkt??0)-(a.mkt??0));
-  const cls=s=>s.startsWith("Viable")?"ok":"no";
+  const rows=[{pick:g.pick,p:g.p,mkt:g.mkt,kind:"This pick",slip:g.verdict||"",main:1},...g.alts].sort((a,b)=>(b.mkt??0)-(a.mkt??0));
+  const cls=s=>!s?"":s.startsWith("Viable")?"ok":"no";
   const lbl=t=>{const m=t.match(/(Over|Under) [\d.]+/);if(m)return m[0];const n=t.match(/[-+][\d.]+$/);return n?n[0]:t};
   const kd=k=>k==="Risk alternative"?"Risk alt.":k==="Safer alternative"?"Safer":"This pick";
-  return `<details class="alts" open><summary>Other lines: ${g.alts.filter(a=>a.slip.startsWith("Viable")).length} of ${g.alts.length} viable for a slip</summary><div class="scroll"><table class="ladder"><thead><tr><th>Line</th><th class="n">Model</th><th class="n">Price</th><th>Type</th><th>Slip</th></tr></thead><tbody>${rows.map(a=>`<tr class="${a.main?"main":""}"><td title="${esc(a.pick)}">${esc(lbl(a.pick))}</td><td class="n">${a.p}%</td><td class="n">${a.mkt!=null?a.mkt+"%":"–"}</td><td class="${a.kind==="Risk alternative"?"ra":""}">${kd(a.kind)}</td><td class="${cls(a.slip)}">${a.main?"Main pick":esc(a.slip)}</td></tr>`).join("")}</tbody></table></div></details>`};
+  return `<details class="alts" open><summary>Other lines: ${g.alts.filter(a=>a.slip.startsWith("Viable")).length} of ${g.alts.length} viable for a slip</summary><div class="scroll"><table class="ladder"><thead><tr><th>Line</th><th class="n">Model</th><th class="n">Price</th><th>Type</th><th>Slip</th></tr></thead><tbody>${rows.map(a=>`<tr class="${a.main?"main":""}"><td title="${esc(a.pick)}">${esc(lbl(a.pick))}</td><td class="n">${a.p}%</td><td class="n">${a.mkt!=null?a.mkt+"%":"–"}</td><td class="${a.kind==="Risk alternative"?"ra":""}">${kd(a.kind)}</td><td class="${cls(a.slip)}">${a.main?esc(a.slip||"Main pick"):esc(a.slip)}</td></tr>`).join("")}</tbody></table></div></details>`};
 document.querySelectorAll(".sub .lk").forEach(e=>e.innerHTML=e.innerHTML.replace("LOCKICON",LOCK));
 const SPORTS=["Soccer","Women's college hoops","Men's college hoops","College football","NFL","NBA","NHL"].filter(s=>D.games.some(g=>g.sport===s));
 const START=Math.min(3*60,...G.map(g=>g.m))-30, END=Math.max(22*60+30,...G.map(g=>g.m+30));
@@ -199,12 +199,12 @@ document.querySelector("#anch tbody").innerHTML=AN.length?AN.map(g=>`<tr><td cla
 const P=D.props||[];const PP=P.filter(x=>x.priced),PL=P.filter(x=>!x.priced);
 document.getElementById("pmine").innerHTML=PP.length?PP.map(g=>{const be=g.mkt;const tg={"My pick":"mp","Lean":"ln","Anchor":"an"}[g.tier];
   return `<div class="dep"><div class="tm">${esc(g.t.replace(" AM","a").replace(" PM","p"))}<small>${esc(g.sport)}</small></div>
-  <div><div class="pk">${esc(g.pick)} <span class="tag ${tg}">${esc(g.tier)}</span>${lk(g)}${g.anchor?'<span class="tag an" style="margin-left:6px">Anchor</span>':""}</div><div class="mu">${esc(g.game)} · projected ${g.proj}</div>${ladder(g)}</div>
+  <div><div class="pk">${esc(g.pick)} <span class="tag ${tg}">${esc(g.tier)}</span>${lk(g)}${g.anchor?'<span class="tag an" style="margin-left:6px">Anchor</span>':""}</div><div class="mu">${esc(g.game)} · projected ${g.proj}</div><div class="nt" style="color:${(g.verdict||"").startsWith("Viable")?"light-dark(#11713a,#5fd08a)":"var(--amber)"}">Slip: ${esc(g.verdict||"")}</div>${ladder(g)}</div>
   <div class="meter"><b>${g.p}%</b> model · needs <b>${be}%</b><div class="bar"><div class="b" style="width:${g.p}%"></div><div class="m" style="left:${be}%"></div></div></div></div>`}).join(""):`<div class="empty">No priced prop clears the bar right now.</div>`;
 document.querySelector("#plean tbody").innerHTML=PL.length?PL.map(g=>`<tr><td class="t" data-l="Time">${esc(g.t)}</td>
  <td data-l="Game"><span>${esc(g.game)}<br><span class="g">${esc(g.sport)}</span></span></td>
  <td data-l="Prop"><span class="tag ln">${esc(g.pick)}</span></td><td class="n" data-l="Model">${g.p}%</td>
- <td class="n" data-l="Projection">${g.proj}</td><td data-l="Note"><span class="g">${esc(g.note||"")}</span></td></tr>`).join(""):`<tr><td colspan="6" class="g">No strong model leans today.</td></tr>`;
+ <td class="n" data-l="Projection">${g.proj}</td><td data-l="Slip"><span class="${(g.verdict||"").startsWith("Viable, thin")?"g":""}" style="font-weight:600;color:${(g.verdict||"").startsWith("Viable")&&!(g.verdict||"").startsWith("Viable, thin")?"light-dark(#11713a,#5fd08a)":"var(--grey)"}">${esc(g.verdict||"")}</span></td><td data-l="Note"><span class="g">${esc(g.note||"")}</span></td></tr>`).join(""):`<tr><td colspan="7" class="g">No model lean passes both checks today.</td></tr>`;
 let filt="All";
 const chips=["All","My picks only","Locks only","Anchors",...SPORTS];
 function render(){

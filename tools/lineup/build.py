@@ -637,12 +637,30 @@ def nba_prop_prices(events):
     return out
 
 
-def prop_slip(q, price):
-    if price >= .99:
-        return "Can't add (99%+)"
-    if q - price >= -.01:
-        return "Viable" if q >= .35 else "Viable, long shot"
-    return "Not viable (no edge)"
+# Props are noisier than game lines, so they get their own viability range, and two checks must agree: the chance the prop hits
+# (the bot's distribution, corrected by its graded record) and where the bot's projected number lands against the line.
+PROP_VIABLE = (.60, .95)   # a viable prop hits 60%+ (below that it loses too often for a slip; 95%+ is priced 99% or not listed)
+PROP_THIN = .55            # 55-60% with the projection on the right side: viable, but thin
+CUSHION = {"pts": 1.5, "reb": .75, "ast": .75, "tpm": .4, "stl": .3, "blk": .3, "sog": .4, "goals": .1, "hits": .4, "saves": 1.5}
+
+
+def prop_verdict(text, line, proj, q, price, stat):
+    """Is this prop viable on a slip? Needs the hit chance in range AND the projection on the same side of the line."""
+    side = "Over" if " Over " in f" {text} " else "Under"
+    gap = (proj - line) if side == "Over" else (line - proj)  # how far the projection clears the line on this side
+    if price is not None and price >= .99:
+        return "Can't add (99%+)", gap
+    if gap <= 0:
+        return f"Not viable: projection {proj:g} says {'Under' if side == 'Over' else 'Over'}", gap
+    if price is not None and q - price < -.01:
+        return "Not viable (no edge)", gap
+    if PROP_VIABLE[0] <= q < PROP_VIABLE[1] and gap >= CUSHION.get(stat, .5):
+        return "Viable", gap
+    if q >= PROP_VIABLE[1]:
+        return "Viable (near-certain)", gap
+    if q >= PROP_THIN:
+        return "Viable, thin", gap
+    return f"Not viable: only {100 * q:.0f}% to hit", gap
 
 
 def props(day, d, events, leans=12):
@@ -672,26 +690,33 @@ def props(day, d, events, leans=12):
             if good or anch:
                 text, ln, q, price = max(good, key=lambda x: x[2] - x[3]) if good else max(anch, key=lambda x: x[2])
                 edge = q - price
+                verdict, gap = prop_verdict(text, ln, base["proj"], q, price, stat)
                 tier = "My pick" if edge >= .04 else ("Lean" if edge >= .02 else "Anchor")
+                if tier == "My pick" and not verdict.startswith("Viable"):
+                    tier = "Lean"  # a pick its own projection contradicts is not a pick
                 side = text.split()[0]
                 alts = []
                 for t2, l2, q2, p2 in sorted(ladder, key=lambda x: abs(x[1] - ln)):
                     if t2.split()[0] != side or l2 == ln or len(alts) >= 4:
                         continue
                     alts.append(dict(pick=f"{player} {t2} {base['stat']}", p=round(100 * q2, 1), mkt=round(100 * p2, 1),
-                                     kind="Risk alternative" if p2 < price else "Safer alternative", slip=prop_slip(q2, p2)))
+                                     kind="Risk alternative" if p2 < price else "Safer alternative",
+                                     slip=prop_verdict(t2, l2, base["proj"], q2, p2, stat)[0]))
                 out.append({**base, "pick": f"{player} {text} {base['stat']}", "p": round(100 * q, 1), "mkt": round(100 * price, 1),
                             "tier": tier, "lock": bool(q >= .80 and price >= .65 and .02 <= edge <= .10),
                             "anchor": bool(ANCHOR[0] <= price < ANCHOR[1] and q >= price + .005), "risk": bool(tier == "My pick" and q < RISK_PICK),
-                            "priced": True, "alts": sorted(alts, key=lambda a: -a["mkt"])})
+                            "priced": True, "verdict": verdict, "agree": bool(gap > 0), "alts": sorted(alts, key=lambda a: -a["mkt"])})
                 continue
             # no usable price: the line nearest his projection that the model still calls 68%+ either way
             cands = [(f"Over {l:g}", l, q) for l, q in zip(lines, pov) if q >= .68] + [(f"Under {l:g}", l, 1 - q) for l, q in zip(lines, pov) if 1 - q >= .68]
             cands = [c for c in cands if c[2] <= .90]  # ladder lines far from his number say nothing a slip can use
+            cands = [c + (prop_verdict(c[0], c[1], base["proj"], c[2], None, stat)[0],) for c in cands]
+            cands = [c for c in cands if c[3].startswith("Viable")]  # the projection has to back the call
             if cands:
-                text, ln, q = min(cands, key=lambda c: abs(c[1] - base["proj"]))
+                text, ln, q, verdict = min(cands, key=lambda c: abs(c[1] - base["proj"]))
                 out.append({**base, "pick": f"{player} {text} {base['stat']}", "p": round(100 * q, 1), "mkt": None, "tier": "Model lean",
-                            "lock": False, "anchor": False, "risk": False, "priced": False, "alts": [], "note": "No Polymarket price on this line"})
+                            "lock": False, "anchor": False, "risk": False, "priced": False, "alts": [], "verdict": verdict,
+                            "note": "No Polymarket price on this line"})
     nhl = memory("nhl-model-memory", "prop_log.csv.gz")
     gl = memory("nhl-model-memory", "game_log.csv.gz")
     if len(nhl) and len(gl):
@@ -706,10 +731,13 @@ def props(day, d, events, leans=12):
             r = by_teams.get((rev.get(g.away, g.away), rev.get(g.home, g.home))) or by_teams.get((g.away, g.home))
             if r is None or x.p_over < .62 or x.p_over > .95 or (x.stat == "sog" and x.line < 1.5):
                 continue
+            verdict = prop_verdict(f"Over {x.line:g}", float(x.line), float(x.projection), float(x.p_over), None, x.stat)[0]
+            if not verdict.startswith("Viable"):
+                continue
             out.append(dict(sport="NHL", t=r.ct.strftime("%-I:%M %p"), m=r.ct.hour * 60 + r.ct.minute, game=f"{r.aab} at {r.hab}",
                             player=x.player, stat=PROP_NAME.get(x.stat, x.stat), proj=round(float(x.projection), 2),
                             pick=f"{x.player} Over {x.line:g} {PROP_NAME.get(x.stat, x.stat)}", p=round(100 * x.p_over, 1), mkt=None,
-                            tier="Model lean", lock=False, anchor=False, risk=False, priced=False, alts=[],
+                            tier="Model lean", lock=False, anchor=False, risk=False, priced=False, alts=[], verdict=verdict,
                             note="The bot's own line, not a book's: check the line in the app"))
     priced = [x for x in out if x["priced"]]
     lean = sorted([x for x in out if not x["priced"]], key=lambda x: -x["p"])
@@ -736,7 +764,7 @@ if __name__ == "__main__":
         Path(a.json).write_text(json.dumps(dict(games=g, props=pr), indent=1, ensure_ascii=False))
     render(g, day, a.out, pr)
     for x in pr:
-        print(f"  prop {x['t']:>8} [{x['tier']}{' LOCK' if x['lock'] else ''}] {x['pick']}  {x['p']}%" + (f" vs {x['mkt']}%" if x['mkt'] else ""))
+        print(f"  prop {x['t']:>8} [{x['tier']}{' LOCK' if x['lock'] else ''}] {x['pick']}  {x['p']}%" + (f" vs {x['mkt']}%" if x['mkt'] else "") + f"  proj {x['proj']}  -> {x['verdict']}")
     picks = [x for x in g if x["tier"] == "My pick"]
     print(f"{len(g)} games, {len(picks)} picks, {sum(x['lock'] for x in g)} locks, {sum(bool(x['anchor']) for x in g)} anchors -> {a.out}")
     for x in picks:
