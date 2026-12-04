@@ -127,6 +127,14 @@ details.alts summary{cursor:pointer;font-size:13px;font-weight:600;min-height:32
 </div></section>
 
 <section class="band"><div class="wrap">
+  <h2>Player props</h2>
+  <p class="sub" id="psub">NBA props are priced against Polymarket's live player-prop markets. Only lines with a real two-sided book count, and most of Polymarket's prop ladders have none. <b>My pick</b> needs the model 4+ points above the price, and <b>Lean</b> 2+. Gaps over 8 points are left out, since they are more often a model miss. Each pick lists the player's other priced lines as alternatives, using the same Safer, Risk alt. and Slip labels as above. <b>Model leans</b> are the strongest calls on lines with no usable price: NBA lines from Polymarket's ladder nearest the player's projection, and NHL lines the bot sets itself. Check the line in the app before adding one.</p>
+  <div class="board" id="pmine"></div>
+  <p class="sub" style="margin-top:20px"><b>Model leans</b>: no usable price, so they are not graded against the market.</p>
+  <div class="scroll"><table class="stack" id="plean"><thead><tr><th>Time</th><th>Game</th><th>Prop</th><th class="n">Model</th><th class="n">Projection</th><th>Note</th></tr></thead><tbody></tbody></table></div>
+</div></section>
+
+<section class="band"><div class="wrap">
   <h2>The full board</h2>
   <p class="sub">Every game today, with the best side the model found.</p>
   <div class="chips" id="chips" role="group" aria-label="Filter by sport"></div>
@@ -148,7 +156,7 @@ const ladder=g=>{
   if(!g.alts||!g.alts.length)return "";
   const rows=[{pick:g.pick,p:g.p,mkt:g.mkt,kind:"This pick",slip:"",main:1},...g.alts].sort((a,b)=>(b.mkt??0)-(a.mkt??0));
   const cls=s=>s.startsWith("Viable")?"ok":"no";
-  const lbl=t=>{const m=t.match(/^(Over|Under) [\d.]+/);if(m)return m[0];const n=t.match(/[-+][\d.]+$/);return n?n[0]:t};
+  const lbl=t=>{const m=t.match(/(Over|Under) [\d.]+/);if(m)return m[0];const n=t.match(/[-+][\d.]+$/);return n?n[0]:t};
   const kd=k=>k==="Risk alternative"?"Risk alt.":k==="Safer alternative"?"Safer":"This pick";
   return `<details class="alts" open><summary>Other lines: ${g.alts.filter(a=>a.slip.startsWith("Viable")).length} of ${g.alts.length} viable for a slip</summary><div class="scroll"><table class="ladder"><thead><tr><th>Line</th><th class="n">Model</th><th class="n">Price</th><th>Type</th><th>Slip</th></tr></thead><tbody>${rows.map(a=>`<tr class="${a.main?"main":""}"><td title="${esc(a.pick)}">${esc(lbl(a.pick))}</td><td class="n">${a.p}%</td><td class="n">${a.mkt!=null?a.mkt+"%":"–"}</td><td class="${a.kind==="Risk alternative"?"ra":""}">${kd(a.kind)}</td><td class="${cls(a.slip)}">${a.main?"Main pick":esc(a.slip)}</td></tr>`).join("")}</tbody></table></div></details>`};
 document.querySelectorAll(".sub .lk").forEach(e=>e.innerHTML=e.innerHTML.replace("LOCKICON",LOCK));
@@ -163,7 +171,7 @@ const top=G.filter(g=>g.tier==="My pick").sort((a,b)=>(b.lock-a.lock)||((b.p-(b.
 const first=G.length?G[0].t:"",last=G.length?G[G.length-1].t:"";
 document.getElementById("lede").innerHTML=G.length?(top.length?`My strongest plays are ${top.map(g=>"<b>"+esc(g.pick)+"</b>").join(", ").replace(/, ([^,]*)$/," and $1")}. `:"No game clears the bar today. ")+`${nlk} ${nlk===1?"play is":"plays are"} marked as locks. The day runs from ${esc(first)} to ${esc(last)} Central, and every game is graded against its posted line.`:"No games on today's slate yet.";
 document.getElementById("stamp").textContent=`${D.label} · built ${D.built}`;
-const figs=[[G.length,"games today",""],[npk,"my picks","r"],[nlk,"locks",""],[G.filter(g=>g.anchor).length,"anchors (90–99%)",""]];
+const figs=[[G.length,"games today",""],[npk,"my picks","r"],[nlk,"locks",""],[G.filter(g=>g.anchor).length,"anchors (90–99%)",""],[(D.props||[]).filter(x=>x.priced).length,"priced props",""]];
 document.getElementById("figs").innerHTML=figs.map(([n,l,c])=>`<div class="fig1"><div class="n ${c}">${n}</div><div class="l">${l}</div></div>`).join("");
 const hours=[];for(let h=Math.ceil(START/120)*2;h*60<=END;h+=2)if(h*60>=START)hours.push(h);
 const lab=h=>h%24===12?"Noon":h%24===0?"12 AM":((h%12)||12)+(h%24<12?" AM":" PM");
@@ -187,6 +195,16 @@ document.querySelector("#anch tbody").innerHTML=AN.length?AN.map(g=>`<tr><td cla
  <td data-l="Game"><span>${esc(short(g.away))} at ${esc(short(g.home))}<br><span class="g">${esc(g.sport)}</span></span></td>
  <td data-l="Anchor leg"><span class="tag an">${esc(g.anchor.pick)}</span></td>
  <td class="n" data-l="Model">${g.anchor.p}%</td><td class="n" data-l="Price">${g.anchor.mkt}%</td></tr>`).join(""):`<tr><td colspan="5" class="g">No 90–99% anchors today.</td></tr>`;
+
+const P=D.props||[];const PP=P.filter(x=>x.priced),PL=P.filter(x=>!x.priced);
+document.getElementById("pmine").innerHTML=PP.length?PP.map(g=>{const be=g.mkt;const tg={"My pick":"mp","Lean":"ln","Anchor":"an"}[g.tier];
+  return `<div class="dep"><div class="tm">${esc(g.t.replace(" AM","a").replace(" PM","p"))}<small>${esc(g.sport)}</small></div>
+  <div><div class="pk">${esc(g.pick)} <span class="tag ${tg}">${esc(g.tier)}</span>${lk(g)}${g.anchor?'<span class="tag an" style="margin-left:6px">Anchor</span>':""}</div><div class="mu">${esc(g.game)} · projected ${g.proj}</div>${ladder(g)}</div>
+  <div class="meter"><b>${g.p}%</b> model · needs <b>${be}%</b><div class="bar"><div class="b" style="width:${g.p}%"></div><div class="m" style="left:${be}%"></div></div></div></div>`}).join(""):`<div class="empty">No priced prop clears the bar right now.</div>`;
+document.querySelector("#plean tbody").innerHTML=PL.length?PL.map(g=>`<tr><td class="t" data-l="Time">${esc(g.t)}</td>
+ <td data-l="Game"><span>${esc(g.game)}<br><span class="g">${esc(g.sport)}</span></span></td>
+ <td data-l="Prop"><span class="tag ln">${esc(g.pick)}</span></td><td class="n" data-l="Model">${g.p}%</td>
+ <td class="n" data-l="Projection">${g.proj}</td><td data-l="Note"><span class="g">${esc(g.note||"")}</span></td></tr>`).join(""):`<tr><td colspan="6" class="g">No strong model leans today.</td></tr>`;
 let filt="All";
 const chips=["All","My picks only","Locks only","Anchors",...SPORTS];
 function render(){

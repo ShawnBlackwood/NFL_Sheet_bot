@@ -606,13 +606,121 @@ def build(day):
                           risk=bool(c["tier"] == "My pick" and c["p"] < RISK_PICK),
                           alts=alternatives(c["pick"], c["p"], c["be"] if c["be"] is not None else .5, extra)
                           if (c["tier"] in ("My pick", "Lean") or c["lock"]) else []))
-    return games
+    return games, props(day, d, poly.get("NBA", []))
 
 
-def render(games, day, out):
+# ---------------------------------------------------------------- player props
+
+PROP_TYPES = {"points": "pts", "rebounds": "reb", "assists": "ast", "threes": "tpm", "steals": "stl", "blocks": "blk"}
+PROP_NAME = {"pts": "Points", "reb": "Rebounds", "ast": "Assists", "tpm": "3-pointers", "stl": "Steals", "blk": "Blocks",
+             "sog": "Shots on goal", "goals": "Goals", "hits": "Hits", "saves": "Saves"}
+PROP_TRUST = .08  # a gap over 8 points vs the market is more often a model miss (the NBA bot's own rule)
+NHL_PROP_STATS = {"pts", "sog", "goals", "ast"}  # what books post for skaters; 0.5-assist Unders on depth players are not props
+
+
+def pkey(name):
+    return re.sub(r"[^a-z]", "", unicodedata.normalize("NFKD", str(name)).encode("ascii", "ignore").decode().lower())
+
+
+def nba_prop_prices(events):
+    """Live Polymarket NBA player props with a real two-sided book: {(player key, stat, line): (buy Over, buy Under, liquidity)}."""
+    out = {}
+    for e in events:
+        for mk in e.get("markets", []):
+            stat = PROP_TYPES.get(mk.get("sportsMarketType"))
+            if not stat or mk.get("closed") or mk.get("line") is None:
+                continue
+            bid, ask, liq = mk.get("bestBid"), mk.get("bestAsk"), float(mk.get("liquidityNum") or 0)
+            if bid is None or ask is None or liq < 100 or float(ask) - float(bid) > .10 or float(ask) >= .99 or float(bid) <= .01:
+                continue
+            out[(pkey(mk["question"].split(":")[0]), stat, float(mk["line"]))] = (float(ask), 1 - float(bid), liq)
+    return out
+
+
+def prop_slip(q, price):
+    if price >= .99:
+        return "Can't add (99%+)"
+    if q - price >= -.01:
+        return "Viable" if q >= .35 else "Viable, long shot"
+    return "Not viable (no edge)"
+
+
+def props(day, d, events, leans=12):
+    """Player props for the day's games: NBA against live Polymarket prices (with each prop's other priced lines as alternatives),
+    and the strongest model leans where no book price exists (NBA ladder lines and NHL, whose lines are the bot's own)."""
+    out = []
+    games = {r.id: r for r in d.itertuples()}
+    log = memory("nba-model-memory", "prop_log.csv.gz")
+    if len(log):
+        log["game_id"] = log.game_id.astype(str)
+        log = log[log.game_id.isin(games) & log.result.isna()].drop_duplicates(["game_id", "player", "stat", "line"], keep="last")
+        prices = nba_prop_prices(events)
+        for (gid, player, stat), g in log.groupby(["game_id", "player", "stat"]):
+            r = games[gid]
+            g = g.sort_values("line")
+            lines, pov = g.line.to_numpy(float), g.p_over.to_numpy(float)
+            key = pkey(player)
+            ladder = []  # every priced side of this player's stat, priced by the model (lines the bot did not log: interpolated)
+            for (k, st, ln), (po, pu, liq) in prices.items():
+                if k == key and st == stat:
+                    q = float(np.interp(ln, lines, pov)) if len(lines) > 1 else float(pov[0])
+                    ladder += [(f"Over {ln:g}", ln, q, po), (f"Under {ln:g}", ln, 1 - q, pu)]
+            base = dict(sport="NBA", t=r.ct.strftime("%-I:%M %p"), m=r.ct.hour * 60 + r.ct.minute, game=f"{r.aab} at {r.hab}",
+                        player=player, stat=PROP_NAME.get(stat, stat), proj=round(float(g.projection.iloc[-1]), 1))
+            good = [x for x in ladder if .02 <= x[2] - x[3] <= PROP_TRUST and x[2] >= .5]
+            anch = [x for x in ladder if ANCHOR[0] <= x[3] < ANCHOR[1] and x[2] >= x[3] + .005]
+            if good or anch:
+                text, ln, q, price = max(good, key=lambda x: x[2] - x[3]) if good else max(anch, key=lambda x: x[2])
+                edge = q - price
+                tier = "My pick" if edge >= .04 else ("Lean" if edge >= .02 else "Anchor")
+                side = text.split()[0]
+                alts = []
+                for t2, l2, q2, p2 in sorted(ladder, key=lambda x: abs(x[1] - ln)):
+                    if t2.split()[0] != side or l2 == ln or len(alts) >= 4:
+                        continue
+                    alts.append(dict(pick=f"{player} {t2} {base['stat']}", p=round(100 * q2, 1), mkt=round(100 * p2, 1),
+                                     kind="Risk alternative" if p2 < price else "Safer alternative", slip=prop_slip(q2, p2)))
+                out.append({**base, "pick": f"{player} {text} {base['stat']}", "p": round(100 * q, 1), "mkt": round(100 * price, 1),
+                            "tier": tier, "lock": bool(q >= .80 and price >= .65 and .02 <= edge <= .10),
+                            "anchor": bool(ANCHOR[0] <= price < ANCHOR[1] and q >= price + .005), "risk": bool(tier == "My pick" and q < RISK_PICK),
+                            "priced": True, "alts": sorted(alts, key=lambda a: -a["mkt"])})
+                continue
+            # no usable price: the line nearest his projection that the model still calls 68%+ either way
+            cands = [(f"Over {l:g}", l, q) for l, q in zip(lines, pov) if q >= .68] + [(f"Under {l:g}", l, 1 - q) for l, q in zip(lines, pov) if 1 - q >= .68]
+            cands = [c for c in cands if c[2] <= .90]  # ladder lines far from his number say nothing a slip can use
+            if cands:
+                text, ln, q = min(cands, key=lambda c: abs(c[1] - base["proj"]))
+                out.append({**base, "pick": f"{player} {text} {base['stat']}", "p": round(100 * q, 1), "mkt": None, "tier": "Model lean",
+                            "lock": False, "anchor": False, "risk": False, "priced": False, "alts": [], "note": "No Polymarket price on this line"})
+    nhl = memory("nhl-model-memory", "prop_log.csv.gz")
+    gl = memory("nhl-model-memory", "game_log.csv.gz")
+    if len(nhl) and len(gl):
+        rev = {v: k for k, v in NHL_ABBR.items()}
+        gl = gl.drop_duplicates("game_id", keep="last").set_index("game_id")
+        by_teams = {(r.aab, r.hab): r for r in d.itertuples() if r.sport == "NHL"}
+        nhl = nhl[(nhl.date.astype(str) == day.isoformat()) & nhl.result.isna() & nhl.stat.isin(NHL_PROP_STATS)]
+        for x in nhl.drop_duplicates(["game_id", "player", "stat", "line"], keep="last").itertuples():
+            if x.game_id not in gl.index:
+                continue
+            g = gl.loc[x.game_id]
+            r = by_teams.get((rev.get(g.away, g.away), rev.get(g.home, g.home))) or by_teams.get((g.away, g.home))
+            if r is None or x.p_over < .62 or x.p_over > .95 or (x.stat == "sog" and x.line < 1.5):
+                continue
+            out.append(dict(sport="NHL", t=r.ct.strftime("%-I:%M %p"), m=r.ct.hour * 60 + r.ct.minute, game=f"{r.aab} at {r.hab}",
+                            player=x.player, stat=PROP_NAME.get(x.stat, x.stat), proj=round(float(x.projection), 2),
+                            pick=f"{x.player} Over {x.line:g} {PROP_NAME.get(x.stat, x.stat)}", p=round(100 * x.p_over, 1), mkt=None,
+                            tier="Model lean", lock=False, anchor=False, risk=False, priced=False, alts=[],
+                            note="The bot's own line, not a book's: check the line in the app"))
+    priced = [x for x in out if x["priced"]]
+    lean = sorted([x for x in out if not x["priced"]], key=lambda x: -x["p"])
+    lean = [x for x in lean if x["sport"] == "NBA"][:leans] + [x for x in lean if x["sport"] == "NHL"][:max(4, leans // 2)]
+    return sorted(priced + lean, key=lambda x: (x["m"], {"My pick": 0, "Lean": 1, "Anchor": 2, "Model lean": 3}[x["tier"]], -x["p"]))
+
+
+def render(games, day, out, props_=()):
     tpl = (HERE / "template.html").read_text()
     data = json.dumps(dict(day=day.isoformat(), weekday=day.strftime("%A"), label=day.strftime("%A, %B %-d"),
-                           built=datetime.now(CT).strftime("%-I:%M %p CT %b %-d"), games=games), ensure_ascii=False).replace("</", "<\\/")
+                           built=datetime.now(CT).strftime("%-I:%M %p CT %b %-d"), games=games, props=list(props_)), ensure_ascii=False).replace("</", "<\\/")
     Path(out).write_text(tpl.replace("/*DATA*/null", data))
 
 
@@ -623,10 +731,12 @@ if __name__ == "__main__":
     ap.add_argument("--json")
     a = ap.parse_args()
     day = date.fromisoformat(a.date)
-    g = build(day)
+    g, pr = build(day)
     if a.json:
-        Path(a.json).write_text(json.dumps(g, indent=1, ensure_ascii=False))
-    render(g, day, a.out)
+        Path(a.json).write_text(json.dumps(dict(games=g, props=pr), indent=1, ensure_ascii=False))
+    render(g, day, a.out, pr)
+    for x in pr:
+        print(f"  prop {x['t']:>8} [{x['tier']}{' LOCK' if x['lock'] else ''}] {x['pick']}  {x['p']}%" + (f" vs {x['mkt']}%" if x['mkt'] else ""))
     picks = [x for x in g if x["tier"] == "My pick"]
     print(f"{len(g)} games, {len(picks)} picks, {sum(x['lock'] for x in g)} locks, {sum(bool(x['anchor']) for x in g)} anchors -> {a.out}")
     for x in picks:
