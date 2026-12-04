@@ -360,11 +360,28 @@ def run_picker(proj, dists, injuries, inbox, stamp, log):
     return slips, ledger, legs
 
 
+def totals_tab() -> pd.DataFrame:
+    """Totals vs Market: a pre-game form total (each team's recent scoring and the other team's recent points allowed, weighted to
+    recent games) against ESPN's closing total, for every graded game from the 5th game of a team's season on."""
+    from core import totals
+    f = PROCESSED / "team_games.csv"
+    if not f.exists():
+        return totals.report(pd.DataFrame(columns=["line", "p_bot", "actual"]))
+    t = pd.read_csv(f, dtype={"game_id": str})
+    h = t[(t.home == 1) & (t.team_game_no >= 5) & t.total_line.notna() & t.total_pts.notna() & (t.played == True)]  # noqa: E712
+    proj = (h.form_pts_for + h.opp_form_allowed) / 2 + (h.opp_form_scored + h.form_pts_against) / 2
+    df = pd.DataFrame({"line": h.total_line, "p_bot": totals.p_over_normal(proj, h.total_line, 18.0), "actual": h.total_pts,
+                       "group": h.season.map(lambda y: f"{int(y) - 1}-{str(int(y))[2:]} season"), "game": h.game_id, "book": True})
+    return totals.report(df, note="The NBA bot prices its props off the sportsbook line and has no game-total model of its own, so "
+                         "this tests a form total (recent scoring and points allowed, normal with sd 18) against the closing line, "
+                         "priced at -110.")
+
+
 # ------------------------------------------------------------------ sheets
 styling.configure(
     tab_colors={**{t: styling.rgb(0.16, 0.45, 0.82) for t in ("Best Bets", "Props vs Polymarket", "Likely Overs", "Picker Slips")},
                 **{t: styling.rgb(0.93, 0.55, 0.13) for t in ("Player Projections", "Games")},
-                **{t: styling.rgb(0.45, 0.47, 0.52) for t in ("Overview", "Backtest", "Prop Accuracy", "Accuracy by Division", "Accuracy by Type", "Model Comparison", "CLV Report", "Picker Feedback")}},
+                **{t: styling.rgb(0.45, 0.47, 0.52) for t in ("Overview", "Backtest", "Prop Accuracy", "Accuracy by Division", "Accuracy by Type", "Totals vs Market", "Model Comparison", "CLV Report", "Picker Feedback")}},
     frozen_cols={"Player Projections": 1, "Props vs Polymarket": 1, "Likely Overs": 1, "Picker Slips": 2, "Picker Account": 2,
                  "Picker Legs": 1})
 
@@ -375,7 +392,7 @@ def publish_sheet(analysis, picker_tabs):
     tabs = {**analysis, **picker_tabs}
     write_picker_tabs(sh, tabs, INBOX_TAB, INBOX_COLS, SLIPS_TAB, list(STATS.values()))
     order = ["Overview", "Best Bets", "Sink or Swim Upsets", "Sink or Swim Players", "Props vs Polymarket", "Likely Overs", "Player Projections", "Games", SLIPS_TAB, ACCOUNT_TAB, LEGS_TAB,
-             ACCURACY_TAB, "Accuracy by Type", "Accuracy by Division", "CLV Report", "Picker Feedback", "Backtest", "Model Comparison", INBOX_TAB]
+             ACCURACY_TAB, "Accuracy by Type", "Totals vs Market", "Accuracy by Division", "CLV Report", "Picker Feedback", "Backtest", "Model Comparison", INBOX_TAB]
     ids = {ws.title: ws.id for ws in sh.worksheets()}
     sh.batch_update({"requests": [{"updateSheetProperties": {"properties": {"sheetId": ids[n], "index": i},
                                                              "fields": "index"}} for i, n in enumerate(order) if n in ids]})
@@ -408,7 +425,7 @@ def main():
         inbox = load_csv(LOCAL_INBOX, INBOX_COLS)
     slips, ledger, legs = run_picker(proj, dists, injuries, inbox, stamp, log)
     picker = {SLIPS_TAB: slips_tab(slips), ACCOUNT_TAB: account_tab(slips, ledger), LEGS_TAB: legs_tab(legs),
-              ACCURACY_TAB: accuracy_tab(log), "Accuracy by Type": type_tab(log), "Accuracy by Division": division_tab(log), "CLV Report": clv_tab(log), "Picker Feedback": feedback.tab(feedback.load(FEEDBACK_FILE)),
+              ACCURACY_TAB: accuracy_tab(log), "Accuracy by Type": type_tab(log), "Totals vs Market": totals_tab(), "Accuracy by Division": division_tab(log), "CLV Report": clv_tab(log), "Picker Feedback": feedback.tab(feedback.load(FEEDBACK_FILE)),
               "Sink or Swim Upsets": upset.safe(upsets.build, stamp), "Sink or Swim Players": upset.safe(fades.build, stamp, label="Sink or Swim Players")}
     for name, df in {**analysis, **picker}.items():
         df.to_csv(OUTPUT / f"{name.lower().replace(' ', '_')}.csv", index=False)

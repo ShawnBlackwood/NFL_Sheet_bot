@@ -339,6 +339,22 @@ def type_tab(log, sides) -> pd.DataFrame:
     return bytype.frame(rows)
 
 
+def totals_tab(log, sides) -> pd.DataFrame:
+    """Totals vs Market: the bot's chance of the Over on every pre-game Polymarket total line it priced, against Polymarket's own
+    price, graded on the final score (men's and women's, each game counted once in the verdicts)."""
+    from core import totals
+    t = sides[sides.kind == "total"] if len(sides) else sides
+    if not len(t):
+        return totals.report(pd.DataFrame(columns=["line", "p_bot", "actual"]))
+    fin = log[(log.segment == "Full Game") & log.act_total.notna()].drop_duplicates(["league", "game_id"])
+    act = {(r.league, str(r.game_id)): r.act_total for r in fin.itertuples()}
+    df = pd.DataFrame({"line": t.line, "p_bot": t.p_bot0, "p_mkt": t.market0,
+                       "actual": [act.get((lg, str(g))) for lg, g in zip(t.league, t.game_id)],
+                       "group": t.league.map(lambda k: LEAGUES[k]["label"]), "game": t.league + t.game_id.astype(str), "book": False})
+    return totals.report(df, note="Every pre-game Polymarket total line the bot priced, at the no-vig price it first saw. "
+                         "Several lines from one game count as one game in the verdicts.")
+
+
 def clv_tab(log) -> pd.DataFrame:
     d = log[(log.segment == "Full Game") & log.market_home0.notna() & log.market_home.notna()]
     if d.empty:
@@ -360,10 +376,10 @@ def clv_tab(log) -> pd.DataFrame:
 styling.configure(
     tab_colors={**{t: styling.rgb(0.16, 0.45, 0.82) for t in ("CBB Best Bets", "WCBB Best Bets", "CBB Full Game", "WCBB Full Game", "Games vs Polymarket")},
                 **{t: styling.rgb(0.93, 0.55, 0.13) for t in ("CBB Halves", "WCBB Quarters & Halves")},
-                **{t: styling.rgb(0.45, 0.47, 0.52) for t in ("Overview", "Backtest", "Prediction Accuracy", "Accuracy by Type", "Accuracy by Conference", "CLV Report", "Learning")}},
+                **{t: styling.rgb(0.45, 0.47, 0.52) for t in ("Overview", "Backtest", "Prediction Accuracy", "Accuracy by Type", "Totals vs Market", "Accuracy by Conference", "CLV Report", "Learning")}},
     frozen_cols={"CBB Full Game": 4, "WCBB Full Game": 4, "CBB Halves": 3, "WCBB Quarters & Halves": 3, "Games vs Polymarket": 3})
 ORDER = ["Overview", "Sink or Swim Upsets", "Bet Account", "CBB Best Bets", "CBB Full Game", "CBB Halves", "WCBB Best Bets", "WCBB Full Game", "WCBB Quarters & Halves", "Games vs Polymarket", "Prediction Accuracy",
-         "Accuracy by Type", "Accuracy by Conference", "CLV Report", "Learning", "Backtest"]
+         "Accuracy by Type", "Totals vs Market", "Accuracy by Conference", "CLV Report", "Learning", "Backtest"]
 
 
 def learn_winners(log):
@@ -461,7 +477,7 @@ def main():
     tabs = {"Overview": overview_tab(bt), "CBB Full Game": game_tab(pred, "cbb"), "CBB Halves": segment_tab(pred, "cbb"),
             "WCBB Full Game": game_tab(pred, "wcbb"), "WCBB Quarters & Halves": segment_tab(pred, "wcbb"),
             "CBB Best Bets": league_bets_tab(edges_all, "CBB"), "WCBB Best Bets": wcbb_bets_tab(edges_all, pred),
-            "Games vs Polymarket": e_tab, "Prediction Accuracy": accuracy_tab(log), "Accuracy by Type": type_tab(log, sides), "Accuracy by Conference": conference_tab(log), "CLV Report": clv_tab(log),
+            "Games vs Polymarket": e_tab, "Prediction Accuracy": accuracy_tab(log), "Accuracy by Type": type_tab(log, sides), "Totals vs Market": totals_tab(log, sides), "Accuracy by Conference": conference_tab(log), "CLV Report": clv_tab(log),
             "Learning": learning_tab(cal), "Backtest": bt, "Sink or Swim Upsets": upset.safe(upsets.build, stamp),
             "Bet Account": run_account(edges_all, log, stamp)}
     for name, df in tabs.items():
