@@ -147,9 +147,9 @@ def update_log(preds, m, now):
             g = fin.loc[r.id]
             log.loc[i, ["hs", "as_"]] = [g.hs, g.as_]
             if isinstance(r.spread_pick, str):
-                log.loc[i, "spread_hit"] = model.grade(r.spread_pick, g.hs, g.as_)
+                log.loc[i, "spread_hit"] = float(model.grade(r.spread_pick, g.hs, g.as_))
             if isinstance(r.tt_pick, str):
-                log.loc[i, "tt_hit"] = model.grade(r.tt_pick, g.hs, g.as_)
+                log.loc[i, "tt_hit"] = float(model.grade(r.tt_pick, g.hs, g.as_))
     log.to_csv(LOG, index=False)
     return log
 

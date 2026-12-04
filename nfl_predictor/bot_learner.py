@@ -167,6 +167,8 @@ def calibrated(group: str, label: str, base):
     d = copy.copy(base)
     if not c or not c.get("active"):
         return d
+    if (base.dist == "poisson") != ("ratio_eff" in c):
+        return d  # the stat switched model family since this correction was learned: it no longer fits, so leave it out
     if base.dist == "poisson":
         d.b = base.b * c["ratio_eff"]
     else:
