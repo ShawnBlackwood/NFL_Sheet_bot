@@ -206,3 +206,25 @@ def project(p, dists):
         out[f"{stat}_p10"] = quantile(disp.dist, center, scale, -1.2816)
         out[f"{stat}_p90"] = quantile(disp.dist, center, scale, 1.2816)
     return out
+
+
+def apply_injuries(out, dists, injuries, effects):
+    """Injury impact (core.injury): a player the report lists as Day-To-Day / Questionable / Doubtful has each stat's projection
+    moved by the impact learned for that stat from graded lines (0 until it has enough listed games). The factor is kept in
+    inj_factor_<stat> so the learner divides it back out."""
+    from core import injury
+    st = dict(zip(injuries.player_id.astype(str), injuries.status)) if len(injuries) and "status" in injuries else {}
+    listed = out.player_id.astype(str).map(lambda pid: injury.is_listed(st.get(pid))).astype(bool)
+    out["inj_listed"], out["inj_status"] = listed.values, out.player_id.astype(str).map(st).fillna("").values
+    for stat in STATS:
+        fac = np.where(listed, injury.factor(effects, stat, True), 1.0)
+        out[f"inj_factor_{stat}"] = fac
+        if (fac == 1.0).all():
+            continue
+        disp, _ = dists[stat]
+        mu = out[stat].values * fac
+        center, scale = disp.params(mu)
+        out[stat], out[f"{stat}_center"], out[f"{stat}_scale"] = mu, center, scale
+        out[f"{stat}_p10"] = quantile(disp.dist, center, scale, -1.2816)
+        out[f"{stat}_p90"] = quantile(disp.dist, center, scale, 1.2816)
+    return out

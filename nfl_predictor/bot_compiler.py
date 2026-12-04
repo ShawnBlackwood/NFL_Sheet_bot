@@ -302,6 +302,7 @@ def build_player_games(games: pd.DataFrame, team_games: pd.DataFrame, injuries: 
     p["career_games"] = p.groupby("player_id").cumcount()
     p["season_games"] = p.groupby(["player_id", "season"]).cumcount()
     p = add_player_rest(p, team_games)
+    p = add_injury_features(p, injuries)
 
     # Game context from the player's team, teammates' absences, and opponent quality.
     ctx = team_games[["game_id", "team", "is_home", "vegas_spread", "vegas_implied", "indoors", "temp", "wind",
@@ -338,6 +339,41 @@ def add_player_rest(p: pd.DataFrame, team_games: pd.DataFrame) -> pd.DataFrame:
     prev_no = p.groupby("player_id").team_game_no.shift(1)
     p["player_games_missed"] = np.where(same_season, (p.team_game_no - prev_no - 1).clip(lower=0), np.nan)
     return p.drop(columns="team_game_no")
+
+
+INJ_PARTS = {"lower": ("Knee", "Ankle", "Hamstring", "Foot", "Calf", "Groin", "Hip", "Quad", "Toe", "Achilles", "Heel", "Shin", "Thigh"),
+             "upper": ("Shoulder", "Hand", "Thumb", "Wrist", "Elbow", "Finger", "Pectoral", "Forearm", "Bicep", "Tricep", "Arm"),
+             "head": ("Concussion", "Head"),
+             "core": ("Back", "Rib", "Oblique", "Abdomen", "Chest", "Neck")}
+INJ_FEATURES = ["inj_status", "inj_practice", "inj_lower", "inj_upper", "inj_head", "inj_core", "inj_weeks_listed"]
+
+
+def add_injury_features(p: pd.DataFrame, injuries: pd.DataFrame) -> pd.DataFrame:
+    """What the week's injury report says about each player-game (Dec 4, 2026; the user asked for an injury "impedance"):
+      inj_status        0 not listed, 1 Questionable, 2 Doubtful (Out players do not play)
+      inj_practice      0 full or no report, 1 limited, 2 did not practise (the last practice report of the week)
+      inj_lower/upper/head/core  the body part listed (a foot or ankle hurts a runner more than a thumb does)
+      inj_weeks_listed  of the 3 weeks before, how many he was on the report: an injury he has been playing through
+    The model learns how much each matters per stat; nothing is set by hand."""
+    for c in INJ_FEATURES:
+        p[c] = 0.0
+    if injuries is None or injuries.empty:
+        return p
+    inj = injuries.copy()
+    inj = inj[inj.report_status.isin(["Questionable", "Doubtful", "Out"]) | inj.practice_status.fillna("").astype(str).str.contains("Limited|Did Not")]
+    part = inj.report_primary_injury.fillna("").astype(str)
+    rows = pd.DataFrame({"season": inj.season, "week": inj.week, "player_id": inj.gsis_id,
+                         "inj_status": inj.report_status.map({"Questionable": 1.0, "Doubtful": 2.0}).fillna(0.0),
+                         "inj_practice": np.where(inj.practice_status.fillna("").astype(str).str.startswith("Did Not"), 2.0,
+                                                  np.where(inj.practice_status.fillna("").astype(str).str.startswith("Limited"), 1.0, 0.0))})
+    for k, words in INJ_PARTS.items():
+        rows[f"inj_{k}"] = part.str.contains("|".join(words), case=False, regex=True).fillna(False).astype(float).values
+    rows = rows.sort_values(["inj_status", "inj_practice"]).drop_duplicates(["season", "week", "player_id"], keep="last")
+    listed = set(zip(rows.season, rows.week, rows.player_id))
+    p = p.drop(columns=INJ_FEATURES[:-1], errors="ignore").merge(rows, on=["season", "week", "player_id"], how="left")
+    p[INJ_FEATURES[:-1]] = p[INJ_FEATURES[:-1]].fillna(0.0)
+    p["inj_weeks_listed"] = [float(sum((s, w - k, pid) in listed for k in (1, 2, 3))) for s, w, pid in zip(p.season, p.week, p.player_id)]
+    return p
 
 
 def build_injuries() -> pd.DataFrame:

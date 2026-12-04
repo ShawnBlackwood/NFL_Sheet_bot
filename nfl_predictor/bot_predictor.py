@@ -34,7 +34,7 @@ from sklearn.linear_model import RidgeCV
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
-from config import CURRENT_SEASON, OUTPUT, PROCESSED
+from config import CURRENT_SEASON, MEMORY, OUTPUT, PROCESSED
 from core.distributions import Dispersion, choose_dispersion as _choose, over_prob, score_probs  # over_prob is re-exported
 
 GBM = dict(max_depth=3, learning_rate=0.05, max_iter=300, min_samples_leaf=25, l2_regularization=1.0, random_state=7)
@@ -216,6 +216,15 @@ PLAYER_TARGETS = {
     "WR": ["receptions", "receiving_yards", "targets", "rush_rec_yards", "fantasy_pp"],
 }
 GROUPS = {"QB": ["QB"], "RB": ["RB"], "WR/TE": ["WR", "TE"]}
+# Injury impact (core.injury) is applied to these groups only. Dec 4, 2026 back-test (leave one season out, 2024-26): a learned
+# discount for players on the injury report made QB and RB projections of those players 1-5% more accurate in every season
+# (listed RBs ran ~11-14% under, listed QBs ~6% under on passing yards); for WR/TE the effect changed sign from season to season
+# and made them less accurate, so they get none.
+INJ_GROUPS = {"QB", "RB"}
+# ... and only the stats where it helped (a listed RB's catches and receiving yards did not drop, nor a QB's TD passes)
+INJ_STATS = {"QB": {"Pass Yards", "Pass Attempts", "Pass Completions", "Interceptions", "Rush Yards", "Pass+Rush Yds", "Fantasy Score"},
+             "RB": {"Rush Yards", "Rush Attempts", "Rush+Rec Yds", "Fantasy Score"}}
+INJ_HEADLINE = {"QB": "passing_yards", "RB": "rushing_yards"}
 
 
 def choose_dispersion(stat, cal, ev):
@@ -316,7 +325,9 @@ def td_dispersion():
 def fit_predict_players(upcoming_games: pd.DataFrame):
     import bot_learner as learner
 
+    from core import injury
     p = player_frame(upcoming_games)
+    effects = injury.load(MEMORY / "injury_effect.json")
     hist = p[(p.played == True) & (p.career_games > 0)]  # noqa: E712
     future = p[(p.played == False) & (p.ruled_out != True)].copy()  # noqa: E712
     bases, report = base_dispersions(hist, learner)
@@ -334,8 +345,13 @@ def fit_predict_players(upcoming_games: pd.DataFrame):
             if f.empty:
                 continue
             mu = fit_gbm(rows, stat, learner.champion(f"{group}|{stat}")).predict(f[PLAYER_X]).clip(0)
+            listed = ((f.inj_status.fillna(0) > 0) | (f.inj_practice.fillna(0) > 0)).values if "inj_status" in f else np.zeros(len(f), bool)
+            fac = np.array([injury.factor(effects, f"{group}|{label}", bool(x)) if label in INJ_STATS.get(group, ()) else 1.0 for x in listed])
+            mu = mu * fac  # listed players only; the factor is logged so the learner divides it back out
             f[f"proj_{stat}"] = mu
-            dists.append(dist_rows(f, label, mu, base, final))
+            if INJ_HEADLINE.get(group) == stat:
+                f["injury_impact_pct"] = np.round(100 * (fac - 1), 1)
+            dists.append(dist_rows(f, label, mu, base, final).assign(inj_factor=fac))
 
         # Anytime TD (rushing or receiving): classifier on "scored at least once".
         scored = (h.total_tds.fillna(0) >= 1).astype(int)

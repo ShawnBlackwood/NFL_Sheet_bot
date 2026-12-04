@@ -483,7 +483,7 @@ def record(st):
     d = dists[pre_p]
     if len(d):
         new = d[["game_id", "season", "week", "player_id", "player", "team", "position", "stat", "projection",
-                 "center", "scale", "dist", "base_center", "base_scale"]].assign(
+                 "center", "scale", "dist", "base_center", "base_scale"] + (["inj_factor"] if "inj_factor" in d else [])].assign(
             first_logged=stamp, last_logged=stamp, source="live", status="pending")
         save("props", upsert(load("props"), new, ["game_id", "player_id", "stat"], keep_first=["first_logged"]))
 
@@ -690,6 +690,31 @@ def backfill(st):
 
 
 # ------------------------------------------------------------------------ main
+def update_injury_effects(pp: pd.DataFrame):
+    """Injury impact per position group and stat (core.injury), learned from every graded projection: players the week's
+    injury report listed (Questionable / Doubtful / limited or no practice) against everyone else. Saved for the predictor,
+    which applies it to QB and RB projections only (see bot_predictor.INJ_GROUPS)."""
+    from core import injury
+    import bot_compiler as bc
+    import bot_predictor as bp
+    try:
+        g = pp[pp.actual.notna() & pp.projection.notna()].reset_index(drop=True)
+        if g.empty:
+            return
+        inj = pd.read_csv(PROCESSED / "injuries.csv")
+        f = bc.add_injury_features(g[["season", "week", "player_id"]].copy(), inj)
+        g["inj_listed"] = ((f.inj_status > 0) | (f.inj_practice > 0)).values
+        grp = g.position.map({p: k for k, v in bp.GROUPS.items() for p in v})
+        ok = [st in bp.INJ_STATS.get(gr, ()) for gr, st in zip(grp, g.stat)]
+        g = g[ok].assign(key=(grp + "|" + g.stat)[ok])
+        eff = injury.learn(g, stat="key")
+        injury.save(MEMORY / "injury_effect.json", eff)
+        used = {k: e["effect"] for k, e in eff.items() if e["effect"]}
+        print(f"Learner: injury impact learned for {len(used)} stats: " + ", ".join(f"{k} {100 * v:+.0f}%" for k, v in sorted(used.items())))
+    except Exception as ex:  # noqa: BLE001 - extra; never stop the learner over it
+        print(f"Learner: injury impact skipped ({ex})")
+
+
 def learn():
     import bot_predictor as bp
 
@@ -702,6 +727,7 @@ def learn():
         save_state_and(st, lambda: backfill(st))
     grade(st)
     update_calibration(st, load("props"))
+    update_injury_effects(load("props"))
     update_decisions(st)
     save_state(st)
     n_cal = sum(bool(c.get("active")) for c in st["calibration"].values())
