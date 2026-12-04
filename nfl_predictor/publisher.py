@@ -39,7 +39,7 @@ STAT_COLUMNS = {  # Prop Board label -> player_games column (for grading)
 }
 TAB_ORDER = ["Overview", "Picker Slips", "Picker Account", "Lines Inbox", "Picker Legs", "Suggested Picks", "Picks Record", "Best Bets", "Game Predictions", "Polymarket Edges", PROJ_TAB, CHECKER_TAB, PROP_LOG_TAB,
              "Learning",
-             "Team Power", "Defense vs Position", "Injuries", "Model Accuracy", "Accuracy by Type", "Accuracy by Division", MODELS_TAB, LOG_TAB]
+             "Team Power", "Defense vs Position", "Injuries", "Model Accuracy", "Accuracy by Type", "Totals vs Market", "Accuracy by Division", MODELS_TAB, LOG_TAB]
 PROJ_STATS = ["Pass Yards", "Pass TDs", "Pass Attempts", "Pass Completions", "Interceptions", "Pass+Rush Yds",
               "Rush Yards", "Rush Attempts", "Receptions", "Receiving Yards", "Targets", "Rush+Rec Yds", "Rush+Rec TDs"]
 
@@ -385,6 +385,33 @@ def division_tab():
             parts.append(divisions.table(s, ["team"], {"Suggested picks hit": ("right", "conf")}, groups))
     parts = [p for p in parts if "Note" not in p.columns]
     return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame({"Note": ["Nothing graded yet."]})
+
+
+def totals_tab():
+    """Totals vs Market: the bot's own game total (stats model, before the game) against the Vegas total, and its chance on every
+    near-even Polymarket total line it priced, graded on the final score."""
+    from core import totals
+    gp, mb = MEMORY / "game_predictions.csv.gz", MEMORY / "market_bets.csv.gz"
+    g = pd.read_csv(gp) if gp.exists() else pd.DataFrame()
+    parts = {}
+    if len(g):
+        v = g[g.stats_total.notna() & g.vegas_total.notna()]
+        parts["Vegas total"] = pd.DataFrame({"line": v.vegas_total, "p_bot": totals.p_over_normal(v.stats_total, v.vegas_total, 13.0),
+                                             "actual": v.actual_total, "group": v.source.map({"live": "Logged live", "backfill": "Backfilled"}),
+                                             "game": v.game_id, "book": True})
+    m = pd.read_csv(mb) if mb.exists() and len(g) else pd.DataFrame()
+    if len(m):
+        m = m[(m.type == "Total") & m.entry_prob.notna() & m.entry_price.between(0.20, 0.80)].drop_duplicates("market_id")
+        over = m.s_dir > 0
+        act = g.drop_duplicates("game_id").set_index("game_id").actual_total
+        parts["Polymarket"] = pd.DataFrame({"line": m.s_line, "p_bot": np.where(over, m.entry_prob, 1 - m.entry_prob),
+                                            "p_mkt": np.where(over, m.entry_price, 1 - m.entry_price), "actual": m.game_id.map(act),
+                                            "game": m.game_id, "book": False})
+    if not parts:
+        return totals.report(pd.DataFrame(columns=["line", "p_bot", "actual"]))
+    return totals.report_sources(parts, note="Bot total: the stats model's own projection (it never sees the line), normal with sd 13 points. "
+                         "Vegas lines are priced at -110 (52.4% to break even); Polymarket lines (20-80 cent lines only, so long-shot "
+                         "alternate lines don't pad it) at the price the bot first saw.")
 
 
 def type_tab():
@@ -819,6 +846,7 @@ def build():
         "Injuries": injury_tab(inj),
         "Model Accuracy": accuracy_tab(report),
         "Accuracy by Type": type_tab(),
+        "Totals vs Market": totals_tab(),
         "Accuracy by Division": division_tab(),
         MODELS_TAB: models_tab(stat_models, learner_state["decisions"]["pp_margin"]),
         LOG_TAB: log,

@@ -28,6 +28,8 @@ from sim import Chances
 
 ET = publish.ET
 LOG_FILE, GAME_LOG = MEMORY / "prop_log.csv.gz", MEMORY / "game_log.csv.gz"
+TOTALS_FILE = MEMORY / "total_lines.csv.gz"  # every pre-game Polymarket total line the bot priced, first seen before puck drop
+TOTALS_COLS = ["game_id", "line", "p_bot0", "market0", "first_logged", "act_total"]
 SLIPS_FILE, LEDGER_FILE = MEMORY / "picker_slips.csv.gz", MEMORY / "picker_ledger.csv.gz"
 FEEDBACK_FILE = MEMORY / "picker_feedback.json"
 INBOX_TAB, SLIPS_TAB, ACCOUNT_TAB, LEGS_TAB, ACCURACY_TAB = ("Lines Inbox", "Picker Slips", "Picker Account", "Picker Legs",
@@ -124,6 +126,43 @@ def log_predictions(proj, dists, pred, edges, stamp):
             gl.loc[len(gl)] = [gid, r.date, r.away, r.home, r.p_home, price, stamp, stamp, np.nan, up[gid]["start_utc"], r.p_home, price,
                                r.lam_home, r.lam_away, np.nan, np.nan]
     return log, gl
+
+
+def log_totals(edges, gl, stamp):
+    """Remember the first pre-game Polymarket total line of each game the bot priced (its Over chance and the no-vig market Over
+    chance), then grade it from the final goals in the game log."""
+    t = load_csv(TOTALS_FILE, TOTALS_COLS)
+    t["game_id"] = t.game_id.astype(str)
+    have = set(zip(t.game_id, t.line.astype(float)))
+    tips = {str(r.game_id): r.tip_utc for r in gl.itertuples()}
+    now = datetime.now(timezone.utc)
+    new = []
+    if len(edges):
+        for e in edges[edges.Market.str.startswith("Total ")].to_dict("records"):
+            gid, tip = str(e["game_id"]), tips.get(str(e["game_id"]))
+            if not isinstance(tip, str) or datetime.fromisoformat(tip.replace("Z", "+00:00")) <= now:
+                continue
+            line = float(e["Market"].split(":")[0].split()[-1])
+            p, m = e["Bot Chance %"] / 100, e["Market %"] / 100
+            p_over, m_over = (p, m) if e["Market"].endswith("Over") else (1 - p, 1 - m)
+            if (gid, line) not in have:
+                have.add((gid, line))
+                new.append({"game_id": gid, "line": line, "p_bot0": p_over, "market0": m_over, "first_logged": stamp})
+    if new:
+        t = pd.concat([t, pd.DataFrame(new)], ignore_index=True)[TOTALS_COLS]
+    fin = {str(r.game_id): r.act_home + r.act_away for r in gl[gl.act_home.notna() & gl.act_away.notna()].itertuples()}
+    t["act_total"] = [fin.get(g, a) for g, a in zip(t.game_id, t.act_total)]
+    t.to_csv(TOTALS_FILE, index=False, compression="gzip")
+    return t
+
+
+def totals_tab(t) -> pd.DataFrame:
+    """Totals vs Market: the bot's Over chance (Poisson from its expected goals) against Polymarket's no-vig price on every
+    pre-game total line it priced, graded on the final score (each game counted once in the verdicts)."""
+    from core import totals
+    df = pd.DataFrame({"line": t.line, "p_bot": t.p_bot0, "p_mkt": t.market0, "actual": t.act_total, "game": t.game_id, "book": False})
+    return totals.report(df, unit="goals", note="Logging of Polymarket total lines started on 12/4/2026; the tab fills in as games "
+                         "finish. Overtime goals count (Polymarket totals include overtime; shootouts add one goal to the winner).")
 
 
 def grade(log, gl):
@@ -350,7 +389,7 @@ def run_picker(proj, dists, inbox, stamp, log):
 styling.configure(
     tab_colors={**{t: styling.rgb(0.16, 0.45, 0.82) for t in ("Best Bets", "Games vs Polymarket", "Book Lines", "Picker Slips")},
                 **{t: styling.rgb(0.93, 0.55, 0.13) for t in ("Game Predictions", "Player Projections", "Prop Ladders")},
-                **{t: styling.rgb(0.45, 0.47, 0.52) for t in ("Overview", "Backtest", "Prop Accuracy", "Accuracy by Division", "Accuracy by Type", "Model Comparison", "CLV Report", "Picker Feedback", "Learning")}},
+                **{t: styling.rgb(0.45, 0.47, 0.52) for t in ("Overview", "Backtest", "Prop Accuracy", "Accuracy by Division", "Accuracy by Type", "Totals vs Market", "Model Comparison", "CLV Report", "Picker Feedback", "Learning")}},
     frozen_cols={"Player Projections": 1, "Prop Ladders": 1, "Book Lines": 1, "Games vs Polymarket": 1, "Game Predictions": 3, "Picker Slips": 2, "Picker Account": 2,
                  "Picker Legs": 1})
 
@@ -359,7 +398,7 @@ def publish_sheet(tabs):
     sh = gsheets.open_sheet(SPREADSHEET_ID)
     write_picker_tabs(sh, tabs, INBOX_TAB, INBOX_COLS, SLIPS_TAB, list(STATS.values()))
     order = ["Overview", "Best Bets", "Sink or Swim Upsets", "Sink or Swim Players", "Games vs Polymarket", "Book Lines", "Game Predictions", "Player Projections", "Prop Ladders", SLIPS_TAB, ACCOUNT_TAB, LEGS_TAB,
-             ACCURACY_TAB, "Accuracy by Type", "Accuracy by Division", "CLV Report", "Picker Feedback", "Learning", "Backtest", "Model Comparison", INBOX_TAB]
+             ACCURACY_TAB, "Accuracy by Type", "Totals vs Market", "Accuracy by Division", "CLV Report", "Picker Feedback", "Learning", "Backtest", "Model Comparison", INBOX_TAB]
     ids = {ws.title: ws.id for ws in sh.worksheets()}
     sh.batch_update({"requests": [{"updateSheetProperties": {"properties": {"sheetId": ids[n], "index": i}, "fields": "index"}}
                                   for i, n in enumerate(order) if n in ids]})
@@ -387,6 +426,7 @@ def main():
     log, gl = grade(log, gl)
     log.to_csv(LOG_FILE, index=False, compression="gzip")
     gl.to_csv(GAME_LOG, index=False, compression="gzip")
+    tl = log_totals(edges, gl, stamp)
     g = gl[gl.result_home_win.notna() & gl.p_home0.notna() & gl.market_home0.notna()]
     w = weight(MEMORY / "market_weight.json", g.p_home0.astype(float), g.market_home0.astype(float), g.result_home_win.astype(float))
     print(f"Learner: market weight {w:.2f} (graded games with a Polymarket price: {len(g)})")
@@ -399,7 +439,7 @@ def main():
         inbox = load_csv(LOCAL_INBOX, INBOX_COLS)
     slips, ledger, legs = run_picker(proj, dists, inbox, stamp, log)
     tabs = {**analysis, SLIPS_TAB: slips_tab(slips), ACCOUNT_TAB: account_tab(slips, ledger), LEGS_TAB: legs_tab(legs),
-            ACCURACY_TAB: accuracy_tab(log, gl), "Accuracy by Type": type_tab(log, gl), "Accuracy by Division": division_tab(log, gl), "CLV Report": clv_tab(gl), "Picker Feedback": feedback.tab(feedback.load(FEEDBACK_FILE)),
+            ACCURACY_TAB: accuracy_tab(log, gl), "Accuracy by Type": type_tab(log, gl), "Totals vs Market": totals_tab(tl), "Accuracy by Division": division_tab(log, gl), "CLV Report": clv_tab(gl), "Picker Feedback": feedback.tab(feedback.load(FEEDBACK_FILE)),
             "Learning": calibrate.tab(cal, [calibrate.weight_row("Polymarket moneylines", MEMORY / "market_weight.json")]),
             "Sink or Swim Upsets": upset.safe(upsets.build, stamp), "Sink or Swim Players": upset.safe(fades.build, stamp, label="Sink or Swim Players")}
     for name, df in tabs.items():
