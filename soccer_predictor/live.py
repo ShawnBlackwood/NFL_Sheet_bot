@@ -13,8 +13,9 @@ import pandas as pd
 
 import collector
 import model
+import upsets
 from config import HORIZON_DAYS, LEAGUES, MEMORY, OUTPUT, SPREADSHEET_ID
-from core import calibrate, gsheets
+from core import calibrate, gsheets, upset
 from core.tz import CT
 
 LOG = MEMORY / "pred_log.csv.gz"
@@ -304,6 +305,8 @@ def main():
     tabs["Overview"] = overview(now, preds, bt)
     tabs["Best Bets"] = best_bets_tab(preds, now)
     tabs["Bet Account"] = run_account(preds, m, now)
+    tabs["Sink or Swim Upsets"] = upset.safe(upsets.build, m, preds, now.strftime("%Y-%m-%d %H:%M"), kickoff,
+                                             label="Sink or Swim Upsets")
     for lg, name in LEAGUES.items():
         df = league_tab([x for x in preds if x["league"] == lg])
         if not len(df):
