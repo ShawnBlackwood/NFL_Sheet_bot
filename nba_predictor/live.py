@@ -69,7 +69,8 @@ def final_games() -> set:
 # ------------------------------------------------------------------ learner
 LOG_COLS = ["game_id", "date", "player_id", "player", "stat", "line", "p_over", "projection", "source",
             "over_price", "under_price", "first_logged", "last_logged", "actual", "result",
-            "tip_utc", "p_over0", "over_price0", "under_price0"]  # *0 = what the bot and the market said when first logged
+            "tip_utc", "p_over0", "over_price0", "under_price0",  # *0 = what the bot and the market said when first logged
+            "inj_listed", "inj_factor"]  # on the injury report (Day-To-Day / Questionable / Doubtful) when logged; impact applied
 
 
 def log_predictions(proj, dists, stamp):
@@ -95,7 +96,8 @@ def log_predictions(proj, dists, stamp):
         p = hit.iloc[0]
         disp, use_model = dists[r.stat]
         rows.append({"game_id": str(p.game_id), "date": r.date, "player_id": p.player_id, "player": p.player,
-                     "stat": r.stat, "line": r.line,
+                     "stat": r.stat, "line": r.line, "inj_listed": bool(p.get("inj_listed", False)),
+                     "inj_factor": float(p.get(f"inj_factor_{r.stat}", 1.0)),
                      "p_over": chances.over(hit.index[0], r.stat, r.line),
                      "projection": float(p[r.stat]), "source": dists["_methods"][r.stat] if use_model else "recent average",
                      "over_price": r.over_price, "under_price": r.under_price, "last_logged": stamp,
@@ -109,8 +111,8 @@ def log_predictions(proj, dists, stamp):
     for r in new.itertuples(index=False):  # pre-game only: the closing price is the last one seen before the tip
         k = (r.game_id, r.player_id, r.stat, r.line)
         if k in old.index and pd.isna(old.loc[k, "result"]):
-            old.loc[k, ["p_over", "projection", "source", "over_price", "under_price", "last_logged", "tip_utc"]] = [
-                r.p_over, r.projection, r.source, r.over_price, r.under_price, r.last_logged, r.tip_utc]
+            old.loc[k, ["p_over", "projection", "source", "over_price", "under_price", "last_logged", "tip_utc", "inj_listed", "inj_factor"]] = [
+                r.p_over, r.projection, r.source, r.over_price, r.under_price, r.last_logged, r.tip_utc, r.inj_listed, r.inj_factor]
     log = old.reset_index()
     have = set(zip(log.game_id, log.player_id, log.stat, log.line))
     add = new[[(r.game_id, r.player_id, r.stat, r.line) not in have for r in new.itertuples()]]
@@ -404,6 +406,13 @@ def main():
     load_rule(MEMORY / "bet_rule.json")  # the bet rule this bot tuned for itself, if it has earned one
     analysis, proj, dists, injuries = publish.build_tabs()
     log = grade(log_predictions(proj, dists, stamp))
+    try:  # injury impact per stat, learned from graded lines (core.injury); the next run applies it
+        from core import injury
+        eff = injury.learn(log[log.result.isin(["OVER", "UNDER"])])
+        injury.save(MEMORY / "injury_effect.json", eff)
+        print("Learner: injury impact " + (", ".join(f"{k} {100 * e['effect']:+.0f}% ({e['n_listed']} listed)" for k, e in eff.items() if e["n_listed"]) or "waiting for listed players' graded lines"))
+    except Exception as ex:  # noqa: BLE001
+        print(f"Learner: injury impact skipped ({ex})")
     g = log[log.result.isin(["OVER", "UNDER"]) & log.p_over0.notna() & log.over_price0.notna() & log.under_price0.notna()]
     g = g.sort_values("first_logged", kind="stable")  # the tuner checks itself on the newest bets
     o, u = g.over_price0.astype(float), g.under_price0.astype(float)

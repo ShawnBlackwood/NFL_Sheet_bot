@@ -138,7 +138,7 @@ def gameday_tab(mem: Path) -> pd.DataFrame:
         return pd.DataFrame({"Note": [f"No plays yet for {day}."]})
     d = pd.DataFrame(rows)
     labels = {"Slip": "Picker slip", "Pick": "Suggested Pick", "Best Bet": "Polymarket Best Bet", "Game": "Game pick"}
-    return pd.DataFrame({
+    t = pd.DataFrame({
         "Section": d.section.map(labels), "Risk": d.risk.fillna(""),
         "Play": [p.replace(": ", ":\n", 1).replace("; ", "\n") if sec == "Slip" else p for p, sec in zip(d.play, d.section)],
         "Game": d.game,
@@ -146,6 +146,21 @@ def gameday_tab(mem: Path) -> pd.DataFrame:
         "Chance %": d.chance_pct, "Stake $": d.stake_usd, "Expected Payout $": d.expected_payout_usd,
         "Note": d.note.fillna(""),
     })[TAB_COLS]
+    return pd.concat([t, paused_row(mem, d)], ignore_index=True)
+
+
+def paused_row(mem: Path, d: pd.DataFrame) -> pd.DataFrame:
+    """When the bet rule has paused Polymarket betting (its own graded bets clearly lost), say so in the tab rather than
+    leaving the Polymarket section silently empty."""
+    try:
+        import core.market as cm
+        cm.load_rule(Path(mem) / "bet_rule.json")
+        if not cm.PAUSED or (d.section == "Best Bet").any():
+            return pd.DataFrame(columns=TAB_COLS)
+        note = cm.rule_note()
+    except Exception:  # noqa: BLE001 - the note is extra; never break the tab over it
+        return pd.DataFrame(columns=TAB_COLS)
+    return pd.DataFrame([{c: "" for c in TAB_COLS} | {"Section": "Polymarket Best Bet", "Play": "None: betting paused", "Note": note}])[TAB_COLS]
 
 
 if __name__ == "__main__":

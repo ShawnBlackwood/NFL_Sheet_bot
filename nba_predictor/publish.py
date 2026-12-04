@@ -19,7 +19,7 @@ from core.market import best_bets_tab
 from core.tz import CT, tip_label
 
 import props
-from config import CURRENT_SEASON, OUTPUT, PROCESSED, RAW
+from config import CURRENT_SEASON, MEMORY, OUTPUT, PROCESSED, RAW
 
 ET = ZoneInfo("America/New_York")
 NAVY, BAND = "13294B", "F3F5F9"
@@ -43,7 +43,10 @@ def projections_tab(proj, injuries):
     out = pd.DataFrame({
         "Player": d.player, "Team": d.team, "Opp": d.opp, "Date": d.date, "Home": d.home.map({1: "Home", 0: "Away"}),
         "Starter": d.Starter, "Min (recent)": d.form_min.round(1), "Rest": d.Rest, "Returning": d.Returning,
-        "Injury Report": d["Injury Report"], "Matchup": d.Matchup,
+        "Injury Report": d["Injury Report"],
+        # learned from graded lines (core.injury): how much a listed player's points projection was moved; already applied
+        "Injury impact %": ((d.inj_factor_pts - 1) * 100).round(1).where(lambda x: x != 0) if "inj_factor_pts" in d else None,
+        "Matchup": d.Matchup,
         "Points": d.pts.round(1), "Pts 10th": d.pts_p10.round(1), "Pts 90th": d.pts_p90.round(1),
         "Rebounds": d.reb.round(1), "Assists": d.ast.round(1), "3-PT Made": d.tpm.round(1),
         "Steals": d.stl.round(1), "Blocks": d.blk.round(1), "Turnovers": d.tov.round(1),
@@ -174,8 +177,10 @@ def build_tabs():
     mc = pd.read_csv(PROCESSED / "mc_backtest.csv")
     dists = pickle.load(open(PROCESSED / "dists.pkl", "rb"))
     proj = model.project(p, dists)
-    proj.to_csv(OUTPUT / "projections.csv", index=False)
     injuries = pd.DataFrame(json.loads((RAW / "injuries.json").read_text()))
+    from core import injury
+    proj = model.apply_injuries(proj, dists, injuries, injury.load(MEMORY / "injury_effect.json"))
+    proj.to_csv(OUTPUT / "projections.csv", index=False)
     edges = props.edges(proj, dists, injuries)
     best = best_bets_tab(edges, lambda e: e.Player + " " + e.Stat + " " + e.Side + " " + e.Line.map("{:g}".format)
                          + " (" + e.Team + " v " + e.Opp + ")", 500, market.rule_note())

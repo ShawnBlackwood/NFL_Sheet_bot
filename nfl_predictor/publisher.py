@@ -120,11 +120,11 @@ def edges_tab(edges):
     edges = edges.assign(spread=pair_spread(edges.market_id, edges.price))
     # the same bet rule as the NBA, NHL and college bots: judged on the chance anchored by each market kind's learned weight
     import bot_learner
-    from core.market import blend, load_rule
+    from core.market import blend, fair_price, load_rule
     dec = bot_learner.state()["decisions"]
     load_rule(bot_learner.MEMORY / "bet_rule.json")
     w = edges.type.map(dec.get("market_weight_by_type", {})).fillna(dec.get("market_weight", 0.35)).astype(float)
-    edges["bet"] = bet_verdict(edges.model_prob, edges.price, edges.spread, blend(edges.model_prob, edges.price, w))
+    edges["bet"] = bet_verdict(edges.model_prob, edges.price, edges.spread, blend(edges.model_prob, fair_price(edges.market_id, edges.price), w))
     e = edges[edges.edge >= 0.01]  # at least 1 point of edge
     e = pd.concat([e[e.type != "Player Prop"].head(60), e[e.type == "Player Prop"].head(30)])
     # Games in kickoff order; within a kickoff, sides that pass the bet rule first, then biggest edge.
@@ -167,6 +167,9 @@ def player_tab(proj, dists, players_all):
         "Fantasy Score": col("Fantasy Score"),
         "Floor (p10)": r(quantiles(fs, -1.2816)), "Ceiling (p90)": r(quantiles(fs, 1.2816)),
         "Anytime TD %": r(100 * proj.anytime_td_prob, 0).values,
+        # learned from graded games (core.injury): how much a QB or RB on this week's injury report is projected to lose on
+        # his headline stat (pass yards / rush yards); already in every projection below
+        "Injury impact %": proj.injury_impact_pct.where(proj.injury_impact_pct != 0).values if "injury_impact_pct" in proj else np.nan,
     })
     for label in PROJ_STATS:
         t[label] = col(label, 2 if label in ("Pass TDs", "Interceptions", "Rush+Rec TDs") else 1)
@@ -290,7 +293,11 @@ def best_bets_tab():
 
 def learning_tab():
     path = OUTPUT / "learning_report.csv"
-    return pd.read_csv(path) if path.exists() else pd.DataFrame({"Note": ["Learner has not run yet"]})
+    t = pd.read_csv(path) if path.exists() else pd.DataFrame({"Note": ["Learner has not run yet"]})
+    from core import injury
+    from config import MEMORY
+    rows = injury.rows(injury.load(MEMORY / "injury_effect.json"))
+    return pd.concat([t, pd.DataFrame(rows)], ignore_index=True) if rows else t
 
 
 def team_tab(tg):

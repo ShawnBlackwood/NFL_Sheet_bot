@@ -109,16 +109,24 @@ def risk_grade(p_profit):
 
 
 def build_slips(legs: pd.DataFrame) -> pd.DataFrame:
-    """Positive-EV slips, chosen per risk tier, with no two legs from the same team."""
+    """Positive-EV slips, chosen per risk tier, with no two legs from the same game.
+
+    The slip maths treats legs as independent. Two legs from one game are not (both Unders ride on a slow, low-scoring game;
+    an Over and the other side's Under on the game script), so a same-game pair makes the slip's real chance differ from the
+    one shown, usually for the worse on the profit side. Dec 4, 2026 audit: one leg per game per slip. The pool still keeps
+    a leg from each team so a game's better leg can be used."""
     if legs.empty:
         return pd.DataFrame()
     min_leg = PRIZEPICKS_BREAKEVEN["6-pick Flex"]
     pool = (legs[legs.p >= min_leg].sort_values("p", ascending=False)
             .drop_duplicates("player_id").drop_duplicates(["team", "game_id"]).head(POOL_SIZE))
     pool = pool.reset_index(drop=True)
+    games = pool.game_id.astype(str).values
     cands = []
     for n in range(2, 7):
         for combo in itertools.combinations(range(len(pool)), n):
+            if len(set(games[list(combo)])) < n:  # two legs from one game: not independent
+                continue
             ps = pool.p.values[list(combo)]
             for mode in ("Power", "Flex") if n >= 3 else ("Power",):
                 ev, p_profit, p_all = slip_math(ps, mode)

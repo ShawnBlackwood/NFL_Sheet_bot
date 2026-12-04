@@ -28,6 +28,8 @@ from sim import Chances
 
 ET = publish.ET
 LOG_FILE, GAME_LOG = MEMORY / "prop_log.csv.gz", MEMORY / "game_log.csv.gz"
+BOOK_LOG = MEMORY / "book_prop_log.csv.gz"  # every real book / pick'em prop line the bot priced before the game
+BOOK_COLS = ["game_id", "date", "player_id", "player", "stat", "book", "line", "p_over", "book_over", "first_logged", "actual", "result"]
 TOTALS_FILE = MEMORY / "total_lines.csv.gz"  # every pre-game Polymarket total line the bot priced, first seen before puck drop
 TOTALS_COLS = ["game_id", "line", "p_bot0", "market0", "first_logged", "act_total"]
 SLIPS_FILE, LEDGER_FILE = MEMORY / "picker_slips.csv.gz", MEMORY / "picker_ledger.csv.gz"
@@ -128,6 +130,59 @@ def log_predictions(proj, dists, pred, edges, stamp):
     return log, gl
 
 
+def log_book_lines(proj, dists, stamp):
+    """Real prop lines (sportsbooks and the PrizePicks / Underdog boards from The Odds API) with the bot's raw chance of the Over
+    and the book's no-vig chance, logged the first time each line is seen before the game, then graded from the box score.
+    The Prop Accuracy tab's own rows grade the bot's lines (its projection rounded to .5), which says little about beating a
+    book: Dec 4, 2026 audit. These rows are the test against real lines."""
+    log = load_csv(BOOK_LOG, BOOK_COLS)
+    for c in ("game_id", "player_id", "book"):
+        log[c] = log[c].astype(str)
+    if odds.configured():
+        d = odds.long_lines(odds.load(), proj)
+        if len(d):
+            ch, final, rows = Chances(proj, dists), final_games(), []
+            for r in d.itertuples():
+                p = proj.loc[r.ix]
+                if str(p.game_id) in final:
+                    continue
+                fair = np.nan
+                if pd.notna(r.over) and pd.notna(r.under):
+                    po, pu = odds.american_prob(float(r.over)), odds.american_prob(float(r.under))
+                    fair = po / (po + pu)
+                rows.append({"game_id": str(p.game_id), "date": p.date, "player_id": str(p.player_id), "player": p["name"], "stat": r.stat,
+                             "book": str(r.Book), "line": float(r.Line), "p_over": ch.over(r.ix, r.stat, float(r.Line)), "book_over": fair,
+                             "first_logged": stamp})
+            new = pd.DataFrame(rows)
+            if len(new):
+                key = ["game_id", "player_id", "stat", "book", "line"]
+                have = set(map(tuple, log[key].astype(str).values)) if len(log) else set()
+                new = new[[tuple(map(str, k)) not in have for k in new[key].values]].drop_duplicates(key)
+                log = pd.concat([log, new], ignore_index=True)[BOOK_COLS]
+    log, _ = grade(log, pd.DataFrame(columns=GAME_COLS))
+    log.to_csv(BOOK_LOG, index=False, compression="gzip")
+    return log
+
+
+def book_rows(bl) -> list:
+    """Prop Accuracy rows for real book lines: how often the bot's side came in, and its error score next to the book's."""
+    out = []
+    g = bl[bl.result.isin(["OVER", "UNDER"])].copy() if len(bl) else bl
+    if not len(g):
+        return out
+    g["won"] = (g.result == "OVER").astype(float)
+    g["p_over"], g["book_over"] = g.p_over.astype(float), g.book_over.astype(float)
+    g["right"] = (np.sign(g.p_over - 0.5) == np.sign(g.won - 0.5)).astype(float)
+    for item, d in [("All book lines", g)] + [(STATS.get(s, s), x) for s, x in g.groupby("stat")] + [
+            (f"Book: {b}", x) for b, x in g.groupby("book")]:
+        pr = d[d.book_over.notna()]
+        out.append({"Section": "Real book lines", "Item": item, "Graded": len(d), "Lean Right %": round(100 * d.right.mean(), 1),
+                    "Bot Brier": round(float(((d.p_over - d.won) ** 2).mean()), 4),
+                    "Book Brier": round(float(((pr.book_over - pr.won) ** 2).mean()), 4) if len(pr) else np.nan,
+                    "Bot Brier (priced lines)": round(float(((pr.p_over - pr.won) ** 2).mean()), 4) if len(pr) else np.nan})
+    return out
+
+
 def log_totals(edges, gl, stamp):
     """Remember the first pre-game Polymarket total line of each game the bot priced (its Over chance and the no-vig market Over
     chance), then grade it from the final goals in the game log."""
@@ -176,6 +231,8 @@ def grade(log, gl):
             log.loc[i, ["actual", "result"]] = [a, "VOID" if a == r.line else ("OVER" if a > r.line else "UNDER")]
         elif str(r.game_id) in final and r.date < today:
             log.loc[i, ["actual", "result"]] = [np.nan, "VOID"]  # did not play
+    if gl is None or not len(gl):
+        return log, gl
     tg = pd.read_csv(PROCESSED / "team_games.csv", dtype={"game_id": str})
     home = tg[(tg.home == 1) & (tg.played == True)].set_index("game_id")  # noqa: E712
     for i, r in gl[gl.result_home_win.isna() | gl.act_home.isna()].iterrows():
@@ -185,7 +242,7 @@ def grade(log, gl):
     return log, gl
 
 
-def accuracy_tab(log, gl) -> pd.DataFrame:
+def accuracy_tab(log, gl, bl=None) -> pd.DataFrame:
     rows = []
     g = gl[gl.result_home_win.notna()]
     if len(g):
@@ -202,6 +259,7 @@ def accuracy_tab(log, gl) -> pd.DataFrame:
         for stat, d in [("All stats", pg)] + [(STATS[s], x) for s, x in pg.groupby("stat")]:
             rows.append({"Section": "Players", "Item": stat, "Graded": len(d), "Lean Right %": round(100 * d.right.mean(), 1),
                          "Bot Brier": round(float(((d.p_over - d.won) ** 2).mean()), 4), "Polymarket Brier": np.nan})
+    rows += book_rows(bl if bl is not None else pd.DataFrame(columns=BOOK_COLS))
     if not rows:
         return pd.DataFrame({"Note": ["Nothing graded yet. Every projection is logged at its nearest .5 line, and every game with the bot's "
                                       "win chance and Polymarket's price, before the game, then graded from the box score afterwards; "
@@ -427,6 +485,11 @@ def main():
     log.to_csv(LOG_FILE, index=False, compression="gzip")
     gl.to_csv(GAME_LOG, index=False, compression="gzip")
     tl = log_totals(edges, gl, stamp)
+    try:
+        bl = log_book_lines(proj, dists, stamp)
+    except Exception as ex:  # noqa: BLE001 - the book log is extra; never stop the run over it
+        print(f"Book lines log skipped: {ex}")
+        bl = None
     g = gl[gl.result_home_win.notna() & gl.p_home0.notna() & gl.market_home0.notna()]
     w = weight(MEMORY / "market_weight.json", g.p_home0.astype(float), g.market_home0.astype(float), g.result_home_win.astype(float))
     print(f"Learner: market weight {w:.2f} (graded games with a Polymarket price: {len(g)})")
@@ -439,7 +502,7 @@ def main():
         inbox = load_csv(LOCAL_INBOX, INBOX_COLS)
     slips, ledger, legs = run_picker(proj, dists, inbox, stamp, log)
     tabs = {**analysis, SLIPS_TAB: slips_tab(slips), ACCOUNT_TAB: account_tab(slips, ledger), LEGS_TAB: legs_tab(legs),
-            ACCURACY_TAB: accuracy_tab(log, gl), "Accuracy by Type": type_tab(log, gl), "Totals vs Market": totals_tab(tl), "Accuracy by Division": division_tab(log, gl), "CLV Report": clv_tab(gl), "Picker Feedback": feedback.tab(feedback.load(FEEDBACK_FILE)),
+            ACCURACY_TAB: accuracy_tab(log, gl, bl), "Accuracy by Type": type_tab(log, gl), "Totals vs Market": totals_tab(tl), "Accuracy by Division": division_tab(log, gl), "CLV Report": clv_tab(gl), "Picker Feedback": feedback.tab(feedback.load(FEEDBACK_FILE)),
             "Learning": calibrate.tab(cal, [calibrate.weight_row("Polymarket moneylines", MEMORY / "market_weight.json")]),
             "Sink or Swim Upsets": upset.safe(upsets.build, stamp), "Sink or Swim Players": upset.safe(fades.build, stamp, label="Sink or Swim Players")}
     for name, df in tabs.items():
