@@ -37,7 +37,7 @@ STAT_COLUMNS = {  # Prop Board label -> player_games column (for grading)
     "Receiving Yards": "receiving_yards", "Targets": "targets", "Rush+Rec Yds": "rush_rec_yards",
     "Rush+Rec TDs": "total_tds", "Fantasy Score": "fantasy_pp",
 }
-TAB_ORDER = ["Overview", "Picker Slips", "Picker Account", "Lines Inbox", "Picker Legs", "Suggested Picks", "Picks Record", "Best Bets", "Sink or Swim Upsets", "Game Predictions", "Polymarket Edges", PROJ_TAB, CHECKER_TAB, PROP_LOG_TAB,
+TAB_ORDER = ["Overview", "Picker Slips", "Picker Account", "Lines Inbox", "Picker Legs", "Suggested Picks", "Picks Record", "Best Bets", "Sink or Swim Upsets", "Sink or Swim Players", "Game Predictions", "Polymarket Edges", PROJ_TAB, CHECKER_TAB, PROP_LOG_TAB,
              "Learning",
              "Team Power", "Defense vs Position", "Injuries", "Model Accuracy", "Accuracy by Type", "Totals vs Market", "Accuracy by Division", MODELS_TAB, LOG_TAB]
 PROJ_STATS = ["Pass Yards", "Pass TDs", "Pass Attempts", "Pass Completions", "Interceptions", "Pass+Rush Yds",
@@ -837,6 +837,7 @@ def build():
         "Picks Record": picks_record_tab(),
         "Best Bets": best_bets_tab(),
         "Sink or Swim Upsets": upset_tab(),
+        "Sink or Swim Players": players_tab(),
         "Learning": learning_tab(),
         "Game Predictions": game_tab(pred, games, inj, edges),
         "Polymarket Edges": edges_tab(edges),
@@ -860,6 +861,13 @@ def upset_tab():
     import upsets
     from core import upset
     return upset.safe(upsets.build, datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M"), label="Sink or Swim Upsets")
+
+
+def players_tab():
+    """Sink or Swim Players: who is likely to finish under his last-6-game average this week."""
+    import fades
+    from core import upset
+    return upset.safe(fades.build, datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M"), label="Sink or Swim Players")
 
 
 def run():
