@@ -167,9 +167,13 @@ def store(new: pd.DataFrame, kickoff_passed) -> pd.DataFrame:
             new = new.assign(first_suggested=np.where(pd.notna(prev), prev, new.first_suggested))
         new_keys = set(map(tuple, new[key].values))
         withdrawn = open_[~open_[key].apply(tuple, axis=1).isin(new_keys)].assign(result="withdrawn")
-        out = pd.concat([locked, withdrawn, new], ignore_index=True)
+        out = pd.concat([withdrawn, locked, new], ignore_index=True)
     else:
         out = new
+    # One row per pick. A game whose kickoff moved later (a flexed or rescheduled game) used to leave the pick locked under the
+    # old time and add it again under the new one, so it counted twice in the record (Dec 4, 2026 audit). The newest row wins:
+    # this run's pick, then a locked one, then a withdrawn one.
+    out = out.drop_duplicates(key, keep="last").reset_index(drop=True)
     save(out)
     return out
 

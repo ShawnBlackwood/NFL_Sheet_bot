@@ -43,7 +43,7 @@ MIN_GAIN = 0.001         # required average improvement in log score per predict
 RETUNE_EVERY = timedelta(days=6)
 PROMOTE_MARGIN = 0.01    # a setting must beat the default's error by at least 1% ...
 PROMOTE_T = 2.0          # ... and the gain must be statistically clear (paired t-stat on held-out games)
-from core.market import DEFAULT_W, bet_ok, blend, clv_table, load_rule, pair_spread, tune_rule, weight  # noqa: E402
+from core.market import DEFAULT_W, bet_ok, blend, clv_table, fair_price, load_rule, pair_spread, tune_rule, weight  # noqa: E402
 
 MAX_TRUSTED_EDGE = 0.15  # bigger gaps vs the market are far more often model error than opportunity
 # Best Bets are stricter. On Week 11 Sunday (367 pre-game prices with 3+ points of edge) the bigger the
@@ -358,9 +358,11 @@ def update_decisions(st):
     mb = load("markets")
     if len(mb) and "result" in mb and mb.result.notna().any():
         # How far to trust the model against the market: fitted on every graded pre-game price, pulled toward a cautious default.
-        g = mb[mb.result.isin([0, 1]) & mb.entry_prob.notna() & mb.entry_price.notna()]
+        g = mb[mb.result.isin([0, 1]) & mb.entry_prob.notna() & mb.entry_price.notna()].copy()
+        # fitted against the market's own chance (buy price with the spread taken out), not the buy price: Dec 4, 2026 audit
+        g["fair"] = fair_price(g.market_id, g.entry_price)
         old_w = dec.get("market_weight", DEFAULT_W)
-        dec["market_weight"] = weight(MEMORY / "market_weight.json", g.entry_prob, g.entry_price, g.result)
+        dec["market_weight"] = weight(MEMORY / "market_weight.json", g.entry_prob, g.fair, g.result)
         if abs(dec["market_weight"] - old_w) > 0.05:
             print(f"Learner decision: market_weight {old_w:.2f} -> {dec['market_weight']:.2f} (n={len(g)} graded prices)")
         # each kind of market (moneyline, spread, total, team total, player prop) also learns its own weight, the overall one
@@ -368,13 +370,13 @@ def update_decisions(st):
         by = {}
         for typ, d in g.groupby("type"):
             slug = str(typ).lower().replace(" ", "_")
-            by[str(typ)] = weight(MEMORY / f"market_weight_{slug}.json", d.entry_prob, d.entry_price, d.result, default=dec["market_weight"])
+            by[str(typ)] = weight(MEMORY / f"market_weight_{slug}.json", d.entry_prob, d.fair, d.result, default=dec["market_weight"])
         dec["market_weight_by_type"] = by
         # the shared bet rule, judged on the anchored edge, checked on the newest bets and paused if clearly losing
         r = g.drop_duplicates("market_id").sort_values("first_seen", kind="stable")
         wt = r.type.astype(str).map(by).fillna(dec["market_weight"]).astype(float)
         tune_rule(MEMORY / "bet_rule.json", r.entry_prob.values, r.entry_price.values, r.result.astype(float).values,
-                  p_adj=blend(r.entry_prob, r.entry_price, wt))
+                  p_adj=blend(r.entry_prob, r.fair, wt))
     last = dec.get("last_update")
     if last and now_utc() - datetime.fromisoformat(last) < timedelta(days=6):
         return
@@ -434,7 +436,8 @@ def best_bets(edges: pd.DataFrame, dec: dict) -> pd.DataFrame:
     e["model_raw"], e["edge_raw"] = e.model_prob, e.edge
     w_all = dec.get("market_weight", DEFAULT_W)
     w = e.type.map(dec.get("market_weight_by_type", {})).fillna(w_all).astype(float)  # each market kind's learned weight
-    e["model_prob"] = blend(e.model_raw, e.price, w)
+    fair = fair_price(e.market_id, e.price) if "market_id" in e else e.price  # the market's own chance; the edge stays vs the buy price
+    e["model_prob"] = blend(e.model_raw, fair, w)
     e["edge"] = e.model_prob - e.price
     # An edge bigger than MAX_TRUSTED_EDGE against a real market is usually a model miss.
     prop_floor = max(dec["min_edge_prop"], PROP_EDGE_FLOOR)

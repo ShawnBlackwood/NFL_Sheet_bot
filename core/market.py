@@ -329,6 +329,18 @@ def pair_spread(market_id, price) -> pd.Series:
     return pd.Series(np.where(n == 2, tot - 1, np.nan), index=pd.Series(price).index)
 
 
+def fair_price(market_id, price) -> pd.Series:
+    """The market's own chance for each side: its buy price with the spread taken out (price / the two sides' buy prices
+    summed), where both sides of the market are listed; the buy price itself where only one side is. Learning how far to
+    trust the bot against the BUY price makes the market look worse than it is (every side costs a little more than its
+    chance), so the bot ends up trusting itself too much; fit and blend against this instead, and keep the buy price for
+    the edge and the payout."""
+    df = pd.DataFrame({"m": pd.Series(market_id).astype(str).values, "p": pd.Series(price, dtype=float).values})
+    g = df.groupby("m").p
+    tot, n = g.transform("sum"), g.transform("size")
+    return pd.Series(np.where((n == 2) & (tot > 0), df.p / tot, df.p), index=pd.Series(price).index)
+
+
 def best_bets_tab(edges: pd.DataFrame, pick, min_liquidity: float, empty_note: str) -> pd.DataFrame:
     """A sheet's Best Bets tab: only the sides that pass the bet rule, with enough liquidity, in start-time order.
     pick(edges) -> the text of each pick. Needs Tip (CT), tip_utc, Price ¢, Adjusted Chance %, Edge (pts), Pays per $1,
