@@ -8,6 +8,7 @@ Sources, per sport:
   Soccer                           the soccer bot's expected goals (soccer-model-memory pred_log); leagues it does not cover get a
                                    goals model fit here from a year of ESPN results; priced against Polymarket's lines
   NBA, NFL, college football       ESPN's BPI / FPI matchup predictor
+  Player props                     NBA and NHL bots' prop logs; NFL props the NFL bot priced on Polymarket (nfl-model-memory market_bets)
 The model's chance on each side is compared with what the line needs to break even (52.4% at -110, or the market's own price).
 
 Calls
@@ -21,7 +22,7 @@ Calls
            college spread, the bot and BPI both clear the line by a wide margin
 Anchor (shown beside any game): the surest Polymarket leg on it, priced 90-99% (Polymarket won't add a 99%+ market to a slip),
            with the model at least as sure as the market.
-The memory branches must be fetched first (git fetch origin cbb-model-memory nhl-model-memory soccer-model-memory)."""
+The memory branches must be fetched first (git fetch origin cbb-model-memory nhl-model-memory soccer-model-memory nba-model-memory nfl-model-memory)."""
 import argparse
 import concurrent.futures as cf
 import gzip
@@ -38,6 +39,10 @@ import numpy as np
 import pandas as pd
 import requests
 from scipy.stats import norm, poisson
+
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from core.market import blend, fair_price  # noqa: E402
 
 CT = ZoneInfo("America/Chicago")
 ESPN = "https://site.api.espn.com/apis/site/v2/sports"
@@ -641,7 +646,12 @@ def nba_prop_prices(events):
 # (the bot's distribution, corrected by its graded record) and where the bot's projected number lands against the line.
 PROP_VIABLE = (.60, .95)   # a viable prop hits 60%+ (below that it loses too often for a slip; 95%+ is priced 99% or not listed)
 PROP_THIN = .55            # 55-60% with the projection on the right side: viable, but thin
-CUSHION = {"pts": 1.5, "reb": .75, "ast": .75, "tpm": .4, "stl": .3, "blk": .3, "sog": .4, "goals": .1, "hits": .4, "saves": 1.5}
+CUSHION = {"pts": 1.5, "reb": .75, "ast": .75, "tpm": .4, "stl": .3, "blk": .3, "sog": .4, "goals": .1, "hits": .4, "saves": 1.5,
+           # NFL (the NFL bot's own stat names)
+           "Pass Yards": 15, "Pass+Rush Yds": 15, "Pass Attempts": 2, "Pass Completions": 1.5, "Pass TDs": .15, "Interceptions": .1,
+           "Rush Yards": 6, "Rush Attempts": 1.5, "Receiving Yards": 6, "Receptions": .5, "Targets": .7, "Rush+Rec Yds": 8,
+           "Fantasy Score": 2, "Rush+Rec TDs": .1}
+NFL_ABBR = {"LA": "LAR", "WAS": "WSH"}  # nflverse -> ESPN
 
 
 def prop_verdict(text, line, proj, q, price, stat):
@@ -739,10 +749,79 @@ def props(day, d, events, leans=12):
                             pick=f"{x.player} Over {x.line:g} {PROP_NAME.get(x.stat, x.stat)}", p=round(100 * x.p_over, 1), mkt=None,
                             tier="Model lean", lock=False, anchor=False, risk=False, priced=False, alts=[], verdict=verdict,
                             note="The bot's own line, not a book's: check the line in the app"))
+    out += nfl_props(d)
     priced = [x for x in out if x["priced"]]
     lean = sorted([x for x in out if not x["priced"]], key=lambda x: -x["p"])
     lean = [x for x in lean if x["sport"] == "NBA"][:leans] + [x for x in lean if x["sport"] == "NHL"][:max(4, leans // 2)]
     return sorted(priced + lean, key=lambda x: (x["m"], {"My pick": 0, "Lean": 1, "Anchor": 2, "Model lean": 3}[x["tier"]], -x["p"]))
+
+
+def nfl_props(d, max_age_h=8):
+    """NFL player props the NFL bot priced on Polymarket (nfl-model-memory market_bets, refreshed by each bot run). The bot's
+    chance is blended with the market's spread-free price at the weight it learned for props (how far the bot beats the market),
+    then the same pick / lean / anchor and viability rules as the NBA props apply."""
+    mb = memory("nfl-model-memory", "market_bets.csv.gz")
+    pr = memory("nfl-model-memory", "prop_predictions.csv.gz")
+    if not len(mb) or not len(pr):
+        return []
+    games = {(r.aab, r.hab): r for r in d.itertuples() if r.sport == "NFL"}
+    mb = mb[(mb.type == "Player Prop") & mb.result.isna() & mb.last_price.notna() & mb.last_prob.notna()].copy()
+    seen = pd.to_datetime(mb.last_seen, errors="coerce")
+    mb = mb[seen >= seen.max() - pd.Timedelta(hours=max_age_h)]  # dropped from the board since the bot last ran
+    if not len(mb):
+        return []
+    try:
+        w = float(json.loads(subprocess.run(["git", "show", "origin/nfl-model-memory:market_weight_player_prop.json"],
+                                            capture_output=True, check=True).stdout)["w"])
+    except Exception:
+        w = .3
+    mb["fair"] = fair_price(mb.market_id, mb.last_price)
+    mb = mb[mb.liquidity.fillna(0) >= 100]
+    mb["q"] = blend(mb.last_prob.clip(.01, .99), mb.fair.clip(.01, .99), w)
+    pr = pr.drop_duplicates(["game_id", "player_id", "stat"], keep="last").set_index(["game_id", "player_id", "stat"])
+    out = []
+    for (gid, pid, stat, dr), g in mb.groupby(["game_id", "s_player", "s_stat", "s_dir"]):
+        parts = str(gid).split("_")
+        r = games.get((NFL_ABBR.get(parts[2], parts[2]), NFL_ABBR.get(parts[3], parts[3]))) if len(parts) == 4 else None
+        if r is None or (gid, pid, stat) not in pr.index:
+            continue
+        x = pr.loc[(gid, pid, stat)]
+        player, proj = str(x.player), round(float(x.projection), 1)
+        side = "Over" if dr > 0 else "Under"
+        ladder = [(f"{side} {l:g}", float(l), float(q), float(p)) for l, q, p in zip(g.s_line, g.q, g.last_price)
+                  if .01 < p < 1]
+        good = [y for y in ladder if .02 <= y[2] - y[3] <= PROP_TRUST and y[2] >= .5]
+        anch = [y for y in ladder if ANCHOR[0] <= y[3] < ANCHOR[1] and y[2] >= y[3] + .005]
+        if not (good or anch):
+            continue
+        text, ln, q, price = max(good, key=lambda y: y[2] - y[3]) if good else max(anch, key=lambda y: y[2])
+        edge = q - price
+        verdict, gap = prop_verdict(text, ln, proj, q, price, stat)
+        tier = "My pick" if edge >= .04 else ("Lean" if edge >= .02 else "Anchor")
+        if tier == "My pick" and not verdict.startswith("Viable"):
+            tier = "Lean"
+        label = "Anytime TD" if stat == "Rush+Rec TDs" and ln == .5 else stat
+        name = lambda t, l: (f"{player} {'scores a TD' if side == 'Over' else 'no TD'}" if label == "Anytime TD" and l == .5
+                             else f"{player} {t} {stat}")
+        alts = [dict(pick=name(t2, l2), p=round(100 * q2, 1), mkt=round(100 * p2, 1),
+                     kind="Risk alternative" if p2 < price else "Safer alternative",
+                     slip=prop_verdict(t2, l2, proj, q2, p2, stat)[0])
+                for t2, l2, q2, p2 in sorted(ladder, key=lambda y: abs(y[1] - ln)) if l2 != ln][:4]
+        out.append(dict(sport="NFL", t=r.ct.strftime("%-I:%M %p"), m=r.ct.hour * 60 + r.ct.minute, game=f"{r.aab} at {r.hab}",
+                        player=player, stat=label, proj=proj, pick=name(text, ln), p=round(100 * q, 1), mkt=round(100 * price, 1),
+                        tier=tier, lock=bool(q >= .80 and price >= .65 and .02 <= edge <= .10),
+                        anchor=bool(ANCHOR[0] <= price < ANCHOR[1] and q >= price + .005),
+                        risk=bool(tier == "My pick" and q < RISK_PICK), priced=True, verdict=verdict, agree=bool(gap > 0),
+                        alts=sorted(alts, key=lambda a: -a["mkt"])))
+    # the NFL board lists hundreds of props: keep each game's best few picks and anchors
+    out.sort(key=lambda x: ({"My pick": 0, "Lean": 1, "Anchor": 2}[x["tier"]], -(x["p"] - x["mkt"])))
+    per, kept = {}, []
+    for x in out:
+        k = (x["game"], x["tier"] == "Anchor")
+        if per.get(k, 0) < (4 if not k[1] else 2):
+            per[k] = per.get(k, 0) + 1
+            kept.append(x)
+    return kept
 
 
 def render(games, day, out, props_=()):
