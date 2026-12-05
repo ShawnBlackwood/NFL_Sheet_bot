@@ -108,6 +108,8 @@ def log_predictions(proj, dists, stamp):
     log["game_id"] = log.game_id.astype(str)
     key = ["game_id", "player_id", "stat", "line"]
     old = log.set_index(key)
+    for c in ("inj_listed", "inj_factor"):  # columns added Dec 4: an all-empty column reloads as numbers and refuses True/False
+        old[c] = old[c].astype(object) if c in old else np.nan
     for r in new.itertuples(index=False):  # pre-game only: the closing price is the last one seen before the tip
         k = (r.game_id, r.player_id, r.stat, r.line)
         if k in old.index and pd.isna(old.loc[k, "result"]):
