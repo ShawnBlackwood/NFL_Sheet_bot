@@ -482,6 +482,10 @@ def poly_sides(r, dist, events):
                 pc = cover(sp) if home else 1 - cover(-sp)
                 fav, dog = (r.home, r.away) if home else (r.away, r.home)
                 probs = {o[0]: (pc, f"{fav} {sp:+g}"), o[1]: (1 - pc, f"{dog} {-sp:+g}")}
+                if r.sport == "NHL":
+                    # Favourite -1.5 puck lines are off until about 50 are graded: 6 of 16 won (37.5%) against 66.6%
+                    # claimed (Dec 5, 2026). The underdog +1.5 side stays.
+                    probs = {k: v for k, v in probs.items() if not v[1].endswith("-1.5")}
             elif mt and over and ": " in q and mentions(q.split(": ")[0], r.home):
                 ln = float(mt.group(1))
                 po = over(ln)

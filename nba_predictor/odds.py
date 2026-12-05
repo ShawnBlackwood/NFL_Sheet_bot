@@ -110,12 +110,37 @@ def tab(proj, chances, injuries) -> pd.DataFrame:
     return df
 
 
+# Stats the bot has not beaten the pick'em break-even on: kept on the App Lines tab, left out of slips. Assists start here
+# (main-like lines, Dec 2026 audit: the bot's lean came in 51.8% of 380 times); graded app lines then decide (see weak_stats).
+WEAK_START = {"ast"}
+MIN_GRADED = 40
+
+
+def weak_stats(bl=None) -> set:
+    """Stats to keep out of slips: below the 6-pick Flex break-even on at least MIN_GRADED graded app lines; a starting-list
+    stat comes back once it clears the break-even on that many."""
+    if bl is None:
+        from core.slips import load_csv
+        bl = load_csv(BOOK_LOG, BOOK_COLS)
+    weak = set(WEAK_START)
+    g = bl[bl.result.isin(["OVER", "UNDER"])] if len(bl) else bl
+    for s, x in (g.groupby("stat") if len(g) else []):
+        if len(x) < MIN_GRADED:
+            continue
+        right = (np.sign(x.p_over.astype(float) - 0.5) == np.sign((x.result == "OVER").astype(float) - 0.5)).mean()
+        (weak.add if right < FLEX_BREAK_EVEN else weak.discard)(s)
+    return weak
+
+
 def board(proj) -> pd.DataFrame:
-    """Pick'em app lines as candidate slip legs, PrizePicks first (one line per player and stat)."""
+    """Pick'em app lines as candidate slip legs, PrizePicks first (one line per player and stat), without weak stats."""
     d = lines(proj)
     if d.empty:
         return d
-    d = d[d.dfs].copy()
+    weak = weak_stats()
+    if weak:
+        print(f"App board: leaving {', '.join(sorted(STATS.get(s, s) for s in weak))} out of slips (below break-even)")
+    d = d[d.dfs & ~d.stat.isin(weak)].copy()
     d["_o"] = d.Book.map({"PrizePicks": 0, "Underdog": 1}).fillna(2)
     return d.sort_values("_o").drop_duplicates(["ix", "stat"]).drop(columns="_o")
 

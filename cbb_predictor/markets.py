@@ -74,8 +74,13 @@ def edges(league, full: pd.DataFrame) -> pd.DataFrame:
                 p0 = float(norm.cdf(m_first / g.sd_margin))
                 sides = [(f"Moneyline: {outs[0]}", p0, float(ask), mid), (f"Moneyline: {outs[1]}", 1 - p0, float(1 - bid), 1 - mid)]
             elif typ == "spreads":
-                line = float(m["line"])  # the handicap for the first-listed team
-                p0 = float(norm.cdf((m_first + line) / g.sd_margin))
+                line = float(m["line"])  # the handicap for this market's first-listed team
+                # The spread market can list the teams in a different order from the moneyline (favourite first): take the
+                # margin for its own first team. Using the moneyline's order flipped the sign and logged 0% chances on favourites
+                # (Dec 5, 2026 audit: 169 sides at 0-20% covered 51% of the time).
+                sp_home = overlap(outs[0], g.home) >= overlap(outs[0], g.away)
+                m_sp = g.margin if sp_home else -g.margin
+                p0 = float(norm.cdf((m_sp + line) / g.sd_margin))
                 sides = [(f"Spread: {outs[0]} {line:+g}", p0, float(ask), mid), (f"Spread: {outs[1]} {-line:+g}", 1 - p0, float(1 - bid), 1 - mid)]
             else:
                 line = float(m["line"])

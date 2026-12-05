@@ -253,6 +253,13 @@ def log_sides(edges_all, log, stamp):
     """Remember the first pre-game Polymarket spread line (home side) and total line the bot priced for each game, with the bot's
     chance of the home side covering / the over, then grade them from the final score (result 1/0, a push stays empty)."""
     sides = pd.read_csv(SIDES_FILE, dtype={"game_id": str}) if SIDES_FILE.exists() else pd.DataFrame(columns=SIDES_COLS)
+    # Spread sides logged before the Dec 6, 2026 fix could have the bot's chance for the wrong team (markets.py read the teams in
+    # the moneyline's order): drop the ones that show it, a near-certain bot chance on a line the market called close.
+    flipped = (sides.kind == "spread") & (sides.first_logged.astype(str) < "2026-12-06") & \
+        ((sides.p_bot0 < 0.05) | (sides.p_bot0 > 0.95)) & sides.market0.between(0.3, 0.7)
+    if flipped.any():
+        print(f"Sides: dropped {int(flipped.sum())} spread lines logged with the teams swapped")
+        sides = sides[~flipped].reset_index(drop=True)
     have = set(zip(sides.league, sides.game_id.astype(str), sides.kind, sides.line.astype(float)))
     teams = {(r.league, str(r.game_id)): (r.home, r.away) for r in log[log.segment == "Full Game"].itertuples()}
     key_of = {v["label"]: k for k, v in LEAGUES.items()}
