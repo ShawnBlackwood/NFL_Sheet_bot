@@ -1,30 +1,30 @@
 {
  "CBB \u00b7 1st Half": {
-  "n": 530,
+  "n": 531,
   "a_hat": 0.76,
   "a": 0.826,
-  "said": 0.7408,
-  "came_true": 0.7208,
-  "ll_raw": 0.5473,
-  "ll_learned": 0.5411
+  "said": 0.7406,
+  "came_true": 0.7194,
+  "ll_raw": 0.5481,
+  "ll_learned": 0.5418
  },
  "CBB \u00b7 2nd Half": {
-  "n": 526,
+  "n": 527,
   "a_hat": 0.82,
   "a": 0.87,
-  "said": 0.7258,
-  "came_true": 0.6844,
-  "ll_raw": 0.5529,
-  "ll_learned": 0.5497
+  "said": 0.7256,
+  "came_true": 0.685,
+  "ll_raw": 0.5526,
+  "ll_learned": 0.5495
  },
  "CBB \u00b7 Full Game": {
-  "n": 549,
+  "n": 550,
   "a_hat": 0.7,
   "a": 0.78,
-  "said": 0.7868,
-  "came_true": 0.7413,
-  "ll_raw": 0.5221,
-  "ll_learned": 0.5079
+  "said": 0.7866,
+  "came_true": 0.74,
+  "ll_raw": 0.5233,
+  "ll_learned": 0.5089
  },
  "WCBB \u00b7 1st Half": {
   "n": 521,
