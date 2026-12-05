@@ -105,6 +105,23 @@ def mentions(text, team):
     return bool(tk & words) or any(t in norm_txt(text) for t in tk if len(t) >= 5)
 
 
+def side_of(text, home, away, both=False):
+    """Which team a market line names: "home", "away" or None. Words both names share (Feyenoord Rotterdam and Sparta
+    Rotterdam, two Uniteds) do not count; with nothing left to tell them apart, the line is skipped rather than guessed.
+    both=True: does the text name each team by a word of its own?"""
+    th, ta = tokens(home), tokens(away)
+    th, ta = th - ta, ta - th
+    if not th or not ta:  # e.g. Manchester United and Manchester City: the usually ignored words are what tell them apart
+        full = lambda n: {x for x in norm_txt(n).split() if len(x) > 2 and x not in ("the", "and", "vs")}
+        th, ta = full(home) - full(away), full(away) - full(home)
+    w, t = set(norm_txt(text).split()), norm_txt(text)
+    hit = lambda tk: len(tk & w) + sum(1 for x in tk - w if len(x) >= 5 and x in t)
+    h, a = hit(th), hit(ta)
+    if both:
+        return h > 0 and a > 0
+    return "home" if h > a else "away" if a > h else None
+
+
 # ---------------------------------------------------------------- slate
 
 def slate(day):
@@ -348,8 +365,8 @@ def soccer_sides(r, xh, xa, events):
         st = pd.Timestamp(e.get("startTime") or e.get("endDate"))
         if st.tzinfo is None:
             st = st.tz_localize("UTC")
-        if abs((st - r.date).total_seconds()) > 3 * 3600 or not (mentions(title, r.home) or mentions(title, r.away)):
-            continue
+        if abs((st - r.date).total_seconds()) > 3 * 3600 or not side_of(title, r.home, r.away, both=True):
+            continue  # the market must name both teams, each by a word of its own (not a shared city)
         for m in e.get("markets", []):
             if m.get("closed"):
                 continue
@@ -373,18 +390,18 @@ def soccer_sides(r, xh, xa, events):
                     continue
                 tot, lab = i + j, "goals"
                 if who and " vs" not in who:  # a team total: whichever team it names (spellings differ between sites)
-                    if mentions(who, r.home) and not mentions(who, r.away):
-                        tot, lab = i, f"{r.home} team goals"
-                    else:
-                        tot, lab = j, f"{r.away} team goals"
+                    sd = side_of(who, r.home, r.away)
+                    if sd is None:
+                        continue
+                    tot, lab = (i, f"{r.home} team goals") if sd == "home" else (j, f"{r.away} team goals")
                 po = M[tot > line].sum()
                 probs = {"Over": po, "Under": 1 - po}
                 text = {"Over": f"Over {line:g} {lab}", "Under": f"Under {line:g} {lab}"}
             elif ql.startswith("will ") and " win" in ql:
-                if mentions(q, r.home) and not mentions(q, r.away):
-                    pw, nm = M[i > j].sum(), r.home
-                else:
-                    pw, nm = M[j > i].sum(), r.away
+                sd = side_of(q, r.home, r.away)
+                if sd is None:
+                    continue
+                pw, nm = (M[i > j].sum(), r.home) if sd == "home" else (M[j > i].sum(), r.away)
                 probs = {"Yes": pw, "No": 1 - pw}
                 text = {"Yes": f"{nm} to win", "No": f"{nm} not to win (draw or loss)"}
             elif "draw" in ql:
@@ -396,7 +413,10 @@ def soccer_sides(r, xh, xa, events):
                 if not ms:
                     continue
                 sp = float(ms.group(2))
-                home_fav = mentions(ms.group(1), r.home)
+                sd = side_of(ms.group(1), r.home, r.away)
+                if sd is None:
+                    continue
+                home_fav = sd == "home"
                 pc = M[i + sp > j].sum() if home_fav else M[j + sp > i].sum()
                 probs = {o[0]: pc, o[1]: 1 - pc}
                 fav, dog = (r.home, r.away) if home_fav else (r.away, r.home)
