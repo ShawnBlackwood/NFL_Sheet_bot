@@ -1,0 +1,38 @@
+{
+ "ast": {
+  "n_listed": 0,
+  "n": 2720,
+  "raw": 0.0,
+  "effect": 0.0
+ },
+ "blk": {
+  "n_listed": 0,
+  "n": 312,
+  "raw": 0.0,
+  "effect": 0.0
+ },
+ "pts": {
+  "n_listed": 0,
+  "n": 4325,
+  "raw": 0.0,
+  "effect": 0.0
+ },
+ "reb": {
+  "n_listed": 0,
+  "n": 4190,
+  "raw": 0.0,
+  "effect": 0.0
+ },
+ "stl": {
+  "n_listed": 0,
+  "n": 983,
+  "raw": 0.0,
+  "effect": 0.0
+ },
+ "tpm": {
+  "n_listed": 0,
+  "n": 2691,
+  "raw": 0.0,
+  "effect": 0.0
+ }
+}
