@@ -135,6 +135,13 @@ details.alts summary{cursor:pointer;font-size:13px;font-weight:600;min-height:32
 </div></section>
 
 <section class="band"><div class="wrap">
+  <h2>Sink or Swim: upset alerts</h2>
+  <p class="sub">Each bot's upset calls for today. <b>Upset pick</b>: the bot makes the underdog the likelier winner. <b>Upset watch</b>: the bot gives the underdog a real chance, clearly above the pre-game number. Underdog chances are to win outright. Sports whose upset factors have not yet beaten the pre-game number on a held-out season are marked <b>watch list only</b>.</p>
+  <div class="scroll"><table class="stack" id="ups"><thead><tr><th>Time</th><th>Game</th><th>Underdog</th><th class="n">Bot</th><th class="n">Pre-game</th><th>Call</th><th>Why</th></tr></thead><tbody></tbody></table></div>
+  <p class="sub" id="utrust" style="margin-top:14px"></p>
+</div></section>
+
+<section class="band"><div class="wrap">
   <h2>The full board</h2>
   <p class="sub">Every game today, with the best side the model found.</p>
   <div class="chips" id="chips" role="group" aria-label="Filter by sport"></div>
@@ -142,7 +149,7 @@ details.alts summary{cursor:pointer;font-size:13px;font-weight:600;min-height:32
 </div></section>
 
 <section class="band" style="padding-top:0"><div class="wrap foot">
-  <p><b>Where the numbers come from.</b> College hoops (men's and women's) use the CBB bot's latest projections blended with ESPN's BPI and the line, with the market getting half the weight. A spread pick needs the bot and BPI to agree on the side. The NHL uses the NHL bot's expected goals. Soccer uses the soccer bot's expected goals priced against Polymarket. Leagues the bot doesn't cover get a goals model fit that morning, which is untested. NBA, NFL and college football use ESPN's BPI and FPI. This page rebuilds itself every morning.</p>
+  <p><b>Where the numbers come from.</b> College hoops (men's and women's) use the CBB bot's latest projections blended with ESPN's BPI and the line, with the market getting half the weight. A spread pick needs the bot and BPI to agree on the side. The NHL uses the NHL bot's expected goals. Soccer uses the soccer bot's expected goals priced against Polymarket. Leagues the bot doesn't cover get a goals model fit that morning, which is untested. NBA, NFL and college football use ESPN's BPI and FPI. This page is built at about 4:45 AM CT, in time for the morning soccer slate. The NBA, NHL and college bots refresh again between 6 and 8 AM, so re-check those lines before betting.</p>
   <p><b>Read this as leans, not locks.</b> Lines are taken when the page is built and will move. Re-check each price before you bet. The market has usually beaten the bots on totals so far, so keep stakes small.</p>
 </div></section>
 <script type="application/json" id="data">/*DATA*/null</script>
@@ -205,6 +212,14 @@ document.querySelector("#plean tbody").innerHTML=PL.length?PL.map(g=>`<tr><td cl
  <td data-l="Game"><span>${esc(g.game)}<br><span class="g">${esc(g.sport)}</span></span></td>
  <td data-l="Prop"><span class="tag ln">${esc(g.pick)}</span></td><td class="n" data-l="Model">${g.p}%</td>
  <td class="n" data-l="Projection">${g.proj}</td><td data-l="Slip"><span class="${(g.verdict||"").startsWith("Viable, thin")?"g":""}" style="font-weight:600;color:${(g.verdict||"").startsWith("Viable")&&!(g.verdict||"").startsWith("Viable, thin")?"light-dark(#11713a,#5fd08a)":"var(--grey)"}">${esc(g.verdict||"")}</span></td><td data-l="Note"><span class="g">${esc(g.note||"")}</span></td></tr>`).join(""):`<tr><td colspan="7" class="g">No model lean passes both checks today.</td></tr>`;
+const U=(D.upsets||{rows:[],trust:[]});
+document.querySelector("#ups tbody").innerHTML=U.rows.length?U.rows.map(u=>`<tr class="${u.call==="Upset pick"&&u.trusted?"mp":""}"><td class="t" data-l="Time">${esc(u.t||"–")}</td>
+ <td data-l="Game"><span>${esc(u.game)}<br><span class="g">${esc(u.sport)}</span></span></td>
+ <td data-l="Underdog"><span><b>${esc(u.dog)}</b><br><span class="g">over ${esc(u.fav)}</span></span></td>
+ <td class="n" data-l="Bot">${u.p}%</td><td class="n" data-l="Pre-game">${u.base}%</td>
+ <td data-l="Call"><span><span class="tag ${u.call==="Upset pick"?"mp":"ln"}">${esc(u.call)}</span>${u.trusted?"":'<br><span class="g">watch list only</span>'}</span></td>
+ <td data-l="Why"><span class="g">${esc(u.why||"–")}</span></td></tr>`).join(""):`<tr><td colspan="7" class="g">No upset calls today.</td></tr>`;
+document.getElementById("utrust").innerHTML=U.trust.length?"<b>Track record.</b> "+U.trust.map(t=>`${esc(t.sport)}: ${t.graded?`${t.won} of ${t.graded} calls won`:"no calls graded yet"}${t.helped?"":", watch list only"}`).join(" · "):"";
 let filt="All";
 const chips=["All","My picks only","Locks only","Anchors",...SPORTS];
 function render(){
