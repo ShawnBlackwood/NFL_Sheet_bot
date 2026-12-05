@@ -28,6 +28,7 @@ import pandas as pd
 
 from config import CURRENT_SEASON, MEMORY, OUTPUT, PRIZEPICKS_BREAKEVEN, PROCESSED, STAT_COLUMNS
 import core.feedback as feedback  # noqa: E402
+import odds  # noqa: E402
 import core.slips as core_slips  # noqa: E402
 from core.tz import et_naive_to_ct  # noqa: E402
 from core.slips import (INBOX_COLS, LEDGER_COLS, PLATFORMS, account_tab, balance, build_slips, ensure_columns,  # noqa: F401
@@ -80,7 +81,8 @@ def build_feedback(slips) -> dict:
     return fb
 
 
-def score_legs(dists: pd.DataFrame, inbox: pd.DataFrame, pp_margin: float, fb: dict | None = None) -> pd.DataFrame:
+def score_legs(dists: pd.DataFrame, inbox: pd.DataFrame, pp_margin: float, fb: dict | None = None,
+               board: pd.DataFrame | None = None) -> pd.DataFrame:
     """Every candidate leg with the model's probability for the better side."""
     from bot_predictor import over_prob
     from markets import norm_name
@@ -130,7 +132,11 @@ def score_legs(dists: pd.DataFrame, inbox: pd.DataFrame, pp_margin: float, fb: d
             unmatched.append(f"{x.Player} {x.Stat}")
             continue
         add(r, line, "Your board")
-    if not rows:  # empty inbox: fall back to the bot's own Suggested Picks lines
+    if not rows and board is not None and len(board):  # empty inbox: the real PrizePicks / Underdog boards (The Odds API)
+        for b in board.itertuples():
+            r = dists.loc[b.ix]
+            add(r, b.Line, f"{b.Book} board")
+    if not rows:  # no board either: fall back to the bot's own Suggested Picks lines
         from bot_learner import MAX_TRUSTED_EDGE
         sugg = picks.suggest(dists, pp_margin, MAX_TRUSTED_EDGE, now_utc().strftime("%Y-%m-%d %H:%M"),
                              proj_path=LATEST / "player_projections.csv")
@@ -212,7 +218,15 @@ def run(inbox: pd.DataFrame | None = None):
     # 2. Replace last run's proposals with fresh ones (placed and settled slips are kept).
     pp_margin = state()["decisions"]["pp_margin"]
     fb = build_feedback(slips)
-    legs = score_legs(dists, inbox, pp_margin, fb)
+    board = None
+    if odds.configured():
+        try:  # PrizePicks / Underdog lines, once a day, paced to the Odds API credits shared with the NBA and NHL bots
+            odds.fetch()
+            if inbox.empty:
+                board = odds.board(dists)
+        except Exception as ex:  # noqa: BLE001 - extra; the suggested lines still work
+            print(f"Picker: app board skipped ({ex})")
+    legs = score_legs(dists, inbox, pp_margin, fb, board)
     now_et = datetime.now(ET).replace(tzinfo=None)
     if len(legs):
         legs = legs[pd.to_datetime(legs.kickoff) > now_et]
@@ -236,7 +250,14 @@ def publish(slips, ledger, legs):
     """Write the Picker tabs (never touching Lines Inbox values or the main bot's tabs)."""
     import publisher as P
     from bot_preview import gameday_tab
-    tabs = {SLIPS_TAB: slips_tab(slips), ACCOUNT_TAB: account_tab(slips, ledger), LEGS_TAB: legs_tab(legs),
+    app = {}
+    try:  # every app line with the bot's Over/Under estimate, logged and graded against the box score
+        dists = pd.read_csv(LATEST / "prop_distributions.csv")
+        bl = odds.log_lines(dists, now_utc().strftime("%Y-%m-%d %H:%M"))
+        app = {"App Lines": odds.tab(dists), "App Line Accuracy": odds.accuracy_tab(bl)}
+    except Exception as ex:  # noqa: BLE001
+        print(f"Picker: app lines skipped ({ex})")
+    tabs = {**app, SLIPS_TAB: slips_tab(slips), ACCOUNT_TAB: account_tab(slips, ledger), LEGS_TAB: legs_tab(legs),
             "Picker Feedback": feedback.tab(feedback.load(FEEDBACK_FILE)), "Best Bets": gameday_tab(MEMORY)}  # its slips change with every Picker run
     for name, df in tabs.items():
         df.to_csv(OUTPUT / f"{name.lower().replace(' ', '_')}.csv", index=False)

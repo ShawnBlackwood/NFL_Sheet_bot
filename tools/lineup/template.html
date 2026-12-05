@@ -96,6 +96,15 @@ details.alts summary{cursor:pointer;font-size:13px;font-weight:600;min-height:32
 @media(max-width:600px){.ladder td,.ladder th{padding:4px 3px;font-size:12px}.dep{grid-template-columns:3.6em minmax(0,1fr)}.dep .tm{font-size:16px}.dep .tm small{display:none}}
 .stamp{font-size:13px;color:var(--grey);margin-top:10px}
 .empty{padding:24px 0;color:var(--grey)}
+.tabs{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:2px solid var(--ink);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.tabs .wrap{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none}
+.tabs .wrap::-webkit-scrollbar{display:none}
+.tab{flex:none;font:inherit;font-size:15px;font-weight:650;background:transparent;color:var(--grey);border:0;border-bottom:4px solid transparent;padding:12px 14px 10px;cursor:pointer;white-space:nowrap;min-height:44px}
+.tab .c{font-weight:500;font-size:13px;margin-left:6px;color:var(--grey);font-variant-numeric:tabular-nums}
+.tab[aria-selected=true]{color:var(--ink);border-bottom-color:var(--red)}
+.tab:focus-visible{outline:3px solid var(--red);outline-offset:-3px}
+[data-tab][hidden]{display:none}
+@media(max-width:600px){.tab{font-size:14px;padding:10px 10px 8px}}
 </style>
 <section class="band top"><div class="wrap head">
   <div>
@@ -106,7 +115,9 @@ details.alts summary{cursor:pointer;font-size:13px;font-weight:600;min-height:32
   <div class="figs" id="figs"></div>
 </div></section>
 
-<section class="band" style="padding-top:0"><div class="wrap">
+<nav class="tabs" aria-label="Sections"><div class="wrap" role="tablist" id="tabs"></div></nav>
+
+<section class="band" data-tab="glance" data-label="The day" style="padding-top:clamp(22px,3.5vw,48px)"><div class="wrap">
   <h2>The day at a glance</h2>
   <p class="sub">Central time. Each tick is a game. Red ticks are my picks, black ticks are games with a 90–99% anchor.</p>
   <div class="tl" id="tl"></div>
@@ -114,19 +125,19 @@ details.alts summary{cursor:pointer;font-size:13px;font-weight:600;min-height:32
   <div class="key"><span><i style="background:var(--red)"></i>My pick</span><span><i style="background:#e0b400;width:8px;height:8px;border-radius:50%"></i>Lock</span><span><i style="background:var(--ink)"></i>Anchor available (90–99%)</span><span><i style="background:var(--grey);width:3px"></i>Lean or pass</span></div>
 </div></section>
 
-<section class="band"><div class="wrap">
+<section class="band" data-tab="picks" data-label="My picks"><div class="wrap">
   <h2>My picks and locks, in start order</h2>
   <p class="sub"><span class="rk" style="margin-left:0">Risk pick</span> means the model gives it under 60%: it's worth it on price but loses often. Under each pick, <b>Other lines</b> lists the same bet at Polymarket's other lines. A <b>safer</b> alternative hits more often and pays less. A <span style="color:var(--red);font-weight:600">risk alt.</span> (risk alternative) pays more and hits less. <b>Viable</b> means the model is at least as sure as the price, so it's fine on a slip. <b>Can't add</b> means it's priced at 99% or higher. <span class="lk">LOCKICON Lock</span> marks the surest plays: the model and the market both rate them very likely and the price is still fair, or for a college spread, the bot and ESPN both clear the line by 4+ points. The red bar is the model's chance. The black mark is what the line needs to break even: about 52% at standard −110 juice, or the Polymarket price.</p>
   <div class="board" id="mine"></div>
 </div></section>
 
-<section class="band" style="padding-top:0"><div class="wrap">
+<section class="band" data-tab="anchors" data-label="Anchors"><div class="wrap">
   <h2>Anchors: the surest legs at 90–99%</h2>
   <p class="sub">One per game where there is one: the safest Polymarket line priced 90–99%, where the model is at least as sure as the market. Polymarket won't add a 99%+ market to a slip, so those are left out. Anchors pad a parlay's odds a little. They are not value plays.</p>
   <div class="scroll"><table class="stack" id="anch"><thead><tr><th>Time</th><th>Game</th><th>Anchor leg</th><th class="n">Model</th><th class="n">Price</th></tr></thead><tbody></tbody></table></div>
 </div></section>
 
-<section class="band"><div class="wrap">
+<section class="band" data-tab="props" data-label="Player props"><div class="wrap">
   <h2>Player props</h2>
   <p class="sub" id="psub">Props get their own bar for a slip, and two checks have to agree. <b>The hit chance</b> is how often the bot expects the prop to hit, corrected by its graded record. <b>The projection</b> is the bot's number for the player, which has to land on the same side of the line. <b>Viable</b>: 60–95% to hit, with the projection clearing the line by a cushion (1.5 points, 0.75 rebounds or assists, 0.4 threes). <b>Viable, thin</b>: 55%+ with the projection on the right side but close to the line. <b>Not viable</b>: under 55%, the price is above the chance, or the projection says the other side. A pick its own projection contradicts is dropped to a Lean. NBA props are priced against Polymarket's live prop markets, counting only lines with a real two-sided book. NFL props are the ones the NFL bot priced on Polymarket at its last run, with its chance blended toward the market's by how well it has done against the market on props (the NFL cushion is 15 passing yards, 6 rushing or receiving yards, half a catch); each game shows its best four and two anchors. Gaps over 8 points are left out, since they are more often a model miss. <b>Model leans</b> are lines with no usable price that pass both checks: NBA lines from Polymarket's ladder nearest the player's projection, and NHL lines the bot sets itself. Check the line in the app before adding one.</p>
   <div class="board" id="pmine"></div>
@@ -134,14 +145,14 @@ details.alts summary{cursor:pointer;font-size:13px;font-weight:600;min-height:32
   <div class="scroll"><table class="stack" id="plean"><thead><tr><th>Time</th><th>Game</th><th>Prop</th><th class="n">Model</th><th class="n">Projection</th><th>Slip</th><th>Note</th></tr></thead><tbody></tbody></table></div>
 </div></section>
 
-<section class="band"><div class="wrap">
+<section class="band" data-tab="upsets" data-label="Upsets"><div class="wrap">
   <h2>Sink or Swim: upset alerts</h2>
   <p class="sub">Each bot's upset calls for today. <b>Upset pick</b>: the bot makes the underdog the likelier winner. <b>Upset watch</b>: the bot gives the underdog a real chance, clearly above the pre-game number. Underdog chances are to win outright. Sports whose upset factors have not yet beaten the pre-game number on a held-out season are marked <b>watch list only</b>.</p>
   <div class="scroll"><table class="stack" id="ups"><thead><tr><th>Time</th><th>Game</th><th>Underdog</th><th class="n">Bot</th><th class="n">Pre-game</th><th>Call</th><th>Why</th></tr></thead><tbody></tbody></table></div>
   <p class="sub" id="utrust" style="margin-top:14px"></p>
 </div></section>
 
-<section class="band"><div class="wrap">
+<section class="band" data-tab="board" data-label="Full board"><div class="wrap">
   <h2>The full board</h2>
   <p class="sub">Every game today, with the best side the model found.</p>
   <div class="chips" id="chips" role="group" aria-label="Filter by sport"></div>
@@ -237,5 +248,22 @@ function render(){
 document.getElementById("chips").addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;filt=b.dataset.c;render();try{localStorage.setItem("lineupFilter",filt)}catch(_){}} );
 try{const f=localStorage.getItem("lineupFilter");if(f&&chips.includes(f))filt=f}catch(_){}
 render();
+// Tabs: one section at a time; the choice is remembered per viewer and can be linked with #picks, #props ...
+const PANELS=[...document.querySelectorAll("[data-tab]")];
+const COUNT={glance:G.length,picks:mine.length,anchors:AN.length,props:P.length,upsets:U.rows.length,board:G.length};
+const tl=document.getElementById("tabs");
+tl.innerHTML=PANELS.map(p=>`<button class="tab" role="tab" id="tab-${p.dataset.tab}" aria-controls="panel-${p.dataset.tab}" data-t="${p.dataset.tab}">${esc(p.dataset.label)}<span class="c">${COUNT[p.dataset.tab]??""}</span></button>`).join("");
+PANELS.forEach(p=>{p.id="panel-"+p.dataset.tab;p.setAttribute("role","tabpanel");p.setAttribute("aria-labelledby","tab-"+p.dataset.tab)});
+function show(t,focus){
+  if(!PANELS.some(p=>p.dataset.tab===t))t="picks";
+  PANELS.forEach(p=>p.hidden=p.dataset.tab!==t);
+  tl.querySelectorAll(".tab").forEach(b=>{const on=b.dataset.t===t;b.setAttribute("aria-selected",on);b.tabIndex=on?0:-1;if(on){if(focus)b.focus();b.scrollIntoView({block:"nearest",inline:"nearest"})}});
+  try{localStorage.setItem("lineupTab",t)}catch(_){}
+}
+tl.addEventListener("click",e=>{const b=e.target.closest(".tab");if(!b)return;show(b.dataset.t);history.replaceState(null,"","#"+b.dataset.t)});
+tl.addEventListener("keydown",e=>{if(e.key!=="ArrowRight"&&e.key!=="ArrowLeft")return;const bs=[...tl.querySelectorAll(".tab")];const i=bs.findIndex(b=>b.getAttribute("aria-selected")==="true");const n=bs[(i+(e.key==="ArrowRight"?1:bs.length-1))%bs.length];show(n.dataset.t,true);e.preventDefault()});
+let start=location.hash.slice(1);
+if(!start){try{start=localStorage.getItem("lineupTab")||""}catch(_){}}
+show(start||"picks");
 }
 </script>
