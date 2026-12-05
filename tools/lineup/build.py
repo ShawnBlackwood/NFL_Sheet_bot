@@ -553,8 +553,12 @@ def call(cands, sport):
     return dict(pick=pick, p=p, be=be, tier=tier, lock=lock)
 
 
+slate_cache = {}
+
+
 def build(day):
     d = slate(day)
+    slate_cache[day] = d
     print(f"{day}: {len(d)} games on the slate")
     cbb_log = memory("cbb-model-memory", "pred_log.csv.gz")
     nhl_log = memory("nhl-model-memory", "game_log.csv.gz")
@@ -824,10 +828,65 @@ def nfl_props(d, max_age_h=8):
     return kept
 
 
-def render(games, day, out, props_=()):
+# ---------------------------------------------------------------- Sink or Swim upset alerts
+
+UPSET_SRC = [("NFL", "nfl-model-memory", "upset_log.csv.gz", "upset_model.json", "NFL"),
+             ("NBA", "nba-model-memory", "upset_log.csv.gz", "upset_model.json", "NBA"),
+             ("NHL", "nhl-model-memory", "upset_log.csv.gz", "upset_model.json", "NHL"),
+             ("NCAAM", "cbb-model-memory", "upset_log_cbb.csv.gz", "upset_model_cbb.json", "Men's college hoops"),
+             ("NCAAW", "cbb-model-memory", "upset_log_wcbb.csv.gz", "upset_model_wcbb.json", "Women's college hoops"),
+             ("SOC", "soccer-model-memory", "upset_log.csv.gz", "upset_model.json", "Soccer")]
+
+
+def upsets(day, d):
+    """Each bot's Sink or Swim upset calls for the day (its upset_log on the memory branch): Upset pick (the bot makes the
+    underdog the likelier winner) and Upset watch (a real chance, well above the pre-game number), with each sport's record
+    and whether its upset factors beat the pre-game number when checked on a held-out season."""
+    rows, trust = [], []
+    for key, branch, logf, modf, label in UPSET_SRC:
+        log = memory(branch, logf)
+        try:
+            mod = json.loads(subprocess.run(["git", "show", f"origin/{branch}:{modf}"], capture_output=True, check=True).stdout)
+        except Exception:
+            mod = {}
+        if not len(log):
+            continue
+        log = log.drop_duplicates("game_id", keep="last")
+        graded = log[log.call.notna() & log.call.astype(str).str.startswith("Upset") & log.dog_won.notna()]
+        cur = memory(branch, logf.replace("upset_log", "upset_latest"))  # the bot's current calls; the log keeps each game's first
+        src = cur if len(cur) else log
+        called = src[src.call.notna() & src.call.astype(str).str.startswith("Upset")]
+        helped = bool(mod) and mod.get("logloss_with_factors", 9) < mod.get("logloss_pregame", 0)
+        trust.append(dict(sport=label, helped=helped, graded=int(len(graded)), won=int(graded.dog_won.sum()) if len(graded) else 0,
+                          check=f"{mod.get('flagged_upset_pct')}% upsets in the games it would have called vs {mod.get('flagged_pregame_pct')}% expected"
+                          if mod.get("flagged_in_check") else ""))
+        today = called[called.date.astype(str) == day.isoformat()]
+        sl = d[d.sport.str.startswith(key)] if len(d) else d
+        for x in today.itertuples():
+            r = None
+            if len(sl):
+                hit = sl[sl.id == str(x.game_id)]
+                if not len(hit):
+                    names = lambda z: {z.home, z.away, z.hab, z.aab, NHL_ABBR.get(z.hab), NHL_ABBR.get(z.aab),
+                                       {v: k for k, v in NFL_ABBR.items()}.get(z.hab), {v: k for k, v in NFL_ABBR.items()}.get(z.aab)}
+                    hit = sl[[{str(x.favourite), str(x.underdog)} <= names(z) or
+                              {NHL_ABBR.get(str(x.favourite), str(x.favourite)), NHL_ABBR.get(str(x.underdog), str(x.underdog))} <= names(z)
+                              for z in sl.itertuples()]]
+                r = hit.iloc[0] if len(hit) else None
+            rows.append(dict(sport=label, t=r.ct.strftime("%-I:%M %p") if r is not None else "", m=r.ct.hour * 60 + r.ct.minute if r is not None else 9999,
+                             game=f"{r.away} at {r.home}" if r is not None else f"{x.favourite} vs {x.underdog}",
+                             dog=str(x.underdog), fav=str(x.favourite), p=round(100 * float(x.p_dog_bot), 1),
+                             base=round(100 * float(x.p_dog_base), 1), call=str(x.call),
+                             why=str(x.why) if isinstance(x.why, str) else "", trusted=helped))
+    rows.sort(key=lambda z: (z["call"] != "Upset pick", not z["trusted"], z["m"], -z["p"]))
+    return dict(rows=rows, trust=trust)
+
+
+def render(games, day, out, props_=(), ups=None):
     tpl = (HERE / "template.html").read_text()
     data = json.dumps(dict(day=day.isoformat(), weekday=day.strftime("%A"), label=day.strftime("%A, %B %-d"),
-                           built=datetime.now(CT).strftime("%-I:%M %p CT %b %-d"), games=games, props=list(props_)), ensure_ascii=False).replace("</", "<\\/")
+                           built=datetime.now(CT).strftime("%-I:%M %p CT %b %-d"), games=games, props=list(props_),
+                           upsets=ups or dict(rows=[], trust=[])), ensure_ascii=False).replace("</", "<\\/")
     Path(out).write_text(tpl.replace("/*DATA*/null", data))
 
 
@@ -839,9 +898,12 @@ if __name__ == "__main__":
     a = ap.parse_args()
     day = date.fromisoformat(a.date)
     g, pr = build(day)
+    up = upsets(day, slate_cache.get(day, pd.DataFrame()))
     if a.json:
-        Path(a.json).write_text(json.dumps(dict(games=g, props=pr), indent=1, ensure_ascii=False))
-    render(g, day, a.out, pr)
+        Path(a.json).write_text(json.dumps(dict(games=g, props=pr, upsets=up), indent=1, ensure_ascii=False))
+    render(g, day, a.out, pr, up)
+    for u in up["rows"]:
+        print(f"  upset {u['t']:>8} [{u['call']}{'' if u['trusted'] else ', watch list only'}] {u['dog']} over {u['fav']} ({u['sport']}): {u['p']}% vs {u['base']}%")
     for x in pr:
         print(f"  prop {x['t']:>8} [{x['tier']}{' LOCK' if x['lock'] else ''}] {x['pick']}  {x['p']}%" + (f" vs {x['mkt']}%" if x['mkt'] else "") + f"  proj {x['proj']}  -> {x['verdict']}")
     picks = [x for x in g if x["tier"] == "My pick"]

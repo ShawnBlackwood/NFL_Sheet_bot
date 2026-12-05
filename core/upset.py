@@ -354,6 +354,11 @@ def log_and_grade(path, sport, up, finished, stamp):
         winner = winner_home if hs > as_ else None
         log.loc[i, "dog_won"] = float((winner == r.underdog) if winner else (r.favourite == winner_home))
     log.to_csv(path, index=False, compression="gzip")
+    if up is not None:  # the current call on every upcoming game (the log keeps the first, for honest grading)
+        cur = pd.DataFrame([{"sport": sport, "game_id": str(r.game_id), "date": str(r.date), "favourite": r.fav, "underdog": r.dog,
+                             "p_dog_base": round(float(r.p_dog_base), 4), "p_dog_bot": round(float(r.p_dog_bot), 4), "call": r.call,
+                             "why": r.why, "as_of": stamp} for r in up.itertuples()], columns=LOG_COLS[:9] + ["as_of"])
+        cur.to_csv(path.with_name(path.name.replace("upset_log", "upset_latest")), index=False, compression="gzip")
     g = log[log.dog_won.notna()]
     rec = []
     for call in ("Upset pick", "Upset watch"):
