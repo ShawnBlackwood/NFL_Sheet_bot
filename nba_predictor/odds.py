@@ -14,10 +14,10 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from config import MEMORY, PROCESSED, STATS  # first: it puts the repository root (the shared `core` package) on the path
 import core.feedback as feedback
 from core import oddsapi
 from core.market import blend, read_weight
-from config import MEMORY, PROCESSED, STATS
 
 SPORT = "basketball_nba"
 # Priority order: the paced budget takes markets from the front (the four the bot models best, then the rest).
@@ -27,6 +27,7 @@ MARKETS = {"player_points": "pts", "player_rebounds": "reb", "player_assists": "
            "player_turnovers": "tov", "player_blocks_steals": "stocks"}
 SNAP = MEMORY / "odds_props.json.gz"  # on the memory branch, so the Daily Lineup can read the app lines too
 BOOK_LOG = MEMORY / "book_prop_log.csv.gz"
+APP_LINES = MEMORY / "app_lines.csv.gz"  # this run's App Lines tab with game ids, for the Daily Lineup
 BOOK_COLS = ["game_id", "date", "player_id", "player", "stat", "book", "line", "p_over", "book_over", "projection",
              "first_logged", "actual", "result"]
 FLEX_BREAK_EVEN = 0.542  # a 6-pick Flex pays out at this hit rate per leg; 0.577 for a 2-pick Power
@@ -87,7 +88,7 @@ def estimates(proj, chances, injuries=None) -> pd.DataFrame:
         edge = 100 * (chance - target) if target == target else np.nan
         verdict = ("Strong" if chance >= 0.58 else "Playable" if chance >= FLEX_BREAK_EVEN else "Pass") if r.dfs else \
             ("Edge" if edge == edge and edge >= 2.5 else "Pass")
-        out.append({"_tip": r.tip, "Player": p.player, "Team": p.team, "Opp": p.opp, "Stat": STATS[r.stat], "App": r.Book,
+        out.append({"_tip": r.tip, "_gid": str(p.game_id), "_stat": r.stat, "Player": p.player, "Team": p.team, "Opp": p.opp, "Stat": STATS[r.stat], "App": r.Book,
                     "Line": r.Line, "Projection": round(float(p[r.stat]), 1), "Bot Over %": round(100 * p_over, 1),
                     "Lean": side, "Chance %": round(100 * chance, 1), "Edge (pts)": round(edge, 1) if edge == edge else np.nan,
                     "Verdict": verdict, "Last 10 avg": avg10, "Last 10 over line": hits10,
@@ -96,7 +97,7 @@ def estimates(proj, chances, injuries=None) -> pd.DataFrame:
                     "Min (recent)": round(float(p.form_min), 1) if pd.notna(p.get("form_min")) else np.nan,
                     "Injury": inj.get(p.player_id, "")})
     df = pd.DataFrame(out)
-    return df.sort_values(["_tip", "Chance %"], ascending=[True, False]).drop(columns="_tip").reset_index(drop=True)
+    return df.sort_values(["_tip", "Chance %"], ascending=[True, False]).reset_index(drop=True)
 
 
 def tab(proj, chances, injuries) -> pd.DataFrame:
@@ -104,6 +105,9 @@ def tab(proj, chances, injuries) -> pd.DataFrame:
         return pd.DataFrame({"Note": ["App lines (PrizePicks, Underdog and others) need the Odds API key: add ODDS_API_KEY to this "
                                       "bot's workflow secrets. Until then, paste a board into the Lines Inbox tab."]})
     df = estimates(proj, chances, injuries)
+    if len(df):
+        df.to_csv(APP_LINES, index=False, compression="gzip")  # the Daily Lineup reads this from the memory branch
+        df = df.drop(columns=["_tip", "_gid", "_stat"])
     if df.empty:
         return pd.DataFrame({"Note": ["No app lines matched an upcoming game yet (boards usually post the day before; the paced "
                                       "credit budget may also have skipped today's download)."]})
