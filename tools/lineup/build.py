@@ -104,7 +104,6 @@ ALIASES = {
     "paris saint germain": {"psg"},
     "wolverhampton wanderers": {"wolves"},
     "tottenham hotspur": {"spurs"},
-    "manchester united": {"utd"},
     "borussia monchengladbach": {"gladbach"},
     "atletico madrid": {"atleti"},
     "bayern munchen": {"munich", "bayern"},

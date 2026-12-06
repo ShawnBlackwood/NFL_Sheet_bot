@@ -1,4 +1,4 @@
-# To-do: task list for Claude Code
+# To-do: task list for Claude Code (round 2)
 
 Run with: `Work through TODO.md`. Tasks are ordered cheapest first. Do them top to bottom.
 
@@ -7,116 +7,125 @@ Run with: `Work through TODO.md`. Tasks are ordered cheapest first. Do them top 
    `sed -n 'A,Bp'` to read that range; never read a whole large file (tools/lineup/build.py is ~1,000 lines). Don't explore
    the repo, re-read this file between tasks, or summarise what you read.
 2. **Check with the cheapest test that proves it.** `python3 -m py_compile <files>` always; a tiny inline test only where
-   the task says. No full bot runs, no installs, no network calls unless the task says so.
+   the task says. No full bot runs, no installs, no network calls unless the task says so. Memory-branch files are read
+   with `git fetch -q origin <branch>` then `git show origin/<branch>:<path> | zcat`; never check those branches out.
 3. **One commit per task**, message `<area>: <what changed>`, on the current branch. Don't push mid-list; push once at the
-   end. Never force-push, never edit `main` directly, never open a pull request unless asked.
+   end. Never force-push, never edit `main` or a `*-model-memory` branch, never open a pull request unless asked.
 4. **Mark progress here** as you go: `[x]` done, `[!]` stopped at a breakpoint (add one line: why, and what is needed).
    Edit only the checkbox and that line.
 5. **Breakpoints.** A `⛔ BREAKPOINT` line names a condition. If it is met, stop that task at once: don't try a
    workaround, don't ask the user, don't retry. Mark it `[!]`, commit whatever finished steps are safe, and go on to the
-   next task. Tasks marked "Needs the user" are skipped outright: mark nothing, move on.
-6. **End of list:** push, then print one short table: task, status, commit, and any `[!]` reasons. Nothing else.
+   next task. Items under "Needs the user" are skipped outright: mark nothing, move on.
+6. **Gate on main.** Tasks tagged **(after merge)** need PR #77 on main. Check once at the start:
+   `git fetch -q origin main && git merge-base --is-ancestor 1064b4c origin/main && echo merged`. If it doesn't print
+   `merged`, mark every (after merge) task `[!]` "PR #77 not merged" without opening its files.
+7. **End of list:** push, then print one short table: task, status, commit, and any `[!]` reasons. Nothing else.
 
 ---
 
 ## A. Small code tasks (no data needed)
 
-### A1. [x] Soccer name aliases for Polymarket matching
-- **Why:** 1. FC Köln and AZ Alkmaar games miss their Polymarket markets, so those games get no market price.
-- **Files:** `tools/lineup/build.py`: `norm_txt` (~line 89), `tokens` (~98), `mentions` (~102), `soccer_sides` (~359).
+### A1. [ ] Unit tests for the new pure functions
+- **Why:** the app-line code and the name matching have no tests; a cheap test file catches regressions for free later.
+- **Files:** new `tests/test_core.py` only. Read just the signatures/docstrings of: `core/oddsapi.py` `budget`,
+  `name_key`, `no_vig_over`, `american_prob`; `nba_predictor/odds.py` `weak_stats`; `tools/lineup/build.py` `mentions`.
 - **Steps:**
-  1. Add a small `ALIASES` dict near `norm_txt`, mapping normalised ESPN names to Polymarket's words: `"1. fc koln"` /
-     `"fc koln"` → `"koln"`/`"cologne"`, `"az alkmaar"` → `"az"`, plus any obvious ones in the same style
-     (`"psv eindhoven"` → `"psv"`, `"internazionale"` → `"inter"`). Keep it to about 10.
-  2. Apply it inside `tokens()` so both the ESPN name and Polymarket's text go through it.
-  3. Check inline: `mentions("Will FC Köln win?", "1. FC Köln")`, `mentions("AZ vs Ajax", "AZ Alkmaar")` → True, and
-     `mentions("AZ vs Ajax", "Ajax")` stays True, `mentions("Ajax vs PSV", "AZ Alkmaar")` → False.
-- ⛔ BREAKPOINT: if an alias makes two different teams in the same league match each other, drop that alias. If the
-  inline check still fails after one fix, stop.
+  1. Plain `assert` tests runnable with `python3 -m pytest -q tests` (or `python3 tests/test_core.py` if pytest is
+     missing; add a `__main__` block that runs every `test_*`). Set `sys.path` inside the file for `nba_predictor`
+     and `tools/lineup`.
+  2. Cover: `budget(None, …)` is huge; `budget(25, …)` is 0; `budget(381, 0.4, Dec 6)` ≈ 5; `no_vig_over(-110, -110)` = 0.5;
+     `name_key("Shai Gilgeous-Alexander")` keeps the last name; `weak_stats` with empty log → `{"ast"}`, with 45 graded
+     assists at 66% right → `set()`; `mentions("Will FC Köln win?", "1. FC Köln")` True, `mentions("Leeds Utd vs
+     Arsenal", "Manchester United")` False.
+  3. Run it once.
+- ⛔ BREAKPOINT: if importing `build.py` or `nba_predictor/odds.py` needs packages that aren't installed, skip those
+  tests (`pytest.importorskip` or a try/except) rather than installing anything. If a test fails because the code is
+  wrong (not the test), stop: mark `[!]` with the failing assert; don't fix the code.
 
-### A2. [x] NBA upset look-ahead: next two slates instead of one
-- **Why:** upset alerts only look at the next slate, so a game the day after gets no early warning.
-- **Files:** `tools/lineup/build.py`: `upsets()` (~865) and only the line in `build()` (~583) that calls it.
+### A2. [ ] NFL: keep weak stats out of app slips (same as NBA)
+- **Why:** the NBA bot already drops stats that are below the 6-pick Flex break-even on graded app lines; NFL slips don't.
+- **Files:** `nfl_predictor/odds.py` `board()` (~138); copy the pattern from `nba_predictor/odds.py` `weak_stats()`
+  (grep it, read only that function).
 - **Steps:**
-  1. Find the date filter that limits NBA games in `upsets()` to `day`; widen it to `day` and `day + 1` for NBA only.
-  2. Tag rows from the extra day with a `"Tomorrow"` label, using whatever field the row already has for notes.
-  3. `py_compile`.
-- ⛔ BREAKPOINT: if `upsets()` gets its games from the slate already built for `day` (not its own date filter), widening
-  it means fetching another ESPN slate. Stop: mark `[!]` "needs a second slate() call; check cost first".
+  1. Add `weak_stats(bl=None)` with `WEAK_START = set()` (no NFL stat is known weak yet) and `MIN_GRADED = 30` (fewer
+     NFL games). Stat names in the NFL log are the display names ("Receiving Yards"), so no `STATS` lookup.
+  2. Filter in `board()` and print the left-out stats, as the NBA one does.
+  3. Inline test with a fake log, as in A1.
+- ⛔ BREAKPOINT: none expected; stop only if `py_compile` or the inline test fails after one fix.
+
+### A3. [ ] College totals: check, then calibrate like spreads
+- **Why:** spread chances now get a per-league calibration ("<league> · sides"); totals use the raw chance.
+- **Files:** `cbb_predictor/live.py` `learn_winners` (~392) and the spread-apply block in `main()` (~483).
+- **Steps:**
+  1. Check first: from `cbb-model-memory:market_sides.csv.gz`, graded rows with `kind == "total"`: count, how often the
+     bot's side won, and the average claimed chance (`max(p_bot0, 1-p_bot0)`).
+  2. Only if the claimed chance is 5+ points above the hit rate on n ≥ 100: add a `"<league> · totals"` group and apply
+     it to `_type == "totals"` rows, copying the spread lines exactly.
+  3. Either way, record the three numbers on the task line.
+- ⛔ BREAKPOINT: n < 100, or the gap is under 5 points → mark `[x]` "no change needed" with the numbers, no code edit.
 
 ---
 
-## B. Data checks (read local logs only, no network)
+## B. Checks after the merge (read memory branches, no code unless stated)
 
-### B1. [x] College over-confidence: shrink spread and moneyline chances
-- **Why:** with the swapped-team spread rows dropped, the bot's side won 59.4% (n=379) while claiming 75.1% on average.
-- **Files:** `cbb_predictor/live.py`: `log_sides` (~252) and the calibration block (~397–410); `core/calibrate.py` only
-  for its `learn` / `apply` signatures.
-- **Steps:**
-  1. `grep -n` for how `calibrate.learn` gets its `groups`. If spread and moneyline sides are already a group, this task
-     is done: calibration will catch up as games are graded. Mark `[x]` with that note.
-  2. If not, add the sides log (fixed rows only, `first_logged >= 2026-12-06`) as its own calibration group, keyed
-     `"<league> · sides"`, and apply it where the side chances are shown. Copy the pattern already used at ~480.
-  3. `py_compile`.
-- ⛔ BREAKPOINT: the sides log file lives on the bot's memory branch. If it is not in this checkout, do steps 1–3
-  without testing against real rows, and say "untested on real data" in the commit.
+### B1. [ ] (after merge) NBA: did app lines arrive?
+- **Check:** `nba-model-memory:book_prop_log.csv.gz` exists; report rows, distinct dates, books, and graded count.
+- ⛔ BREAKPOINT: the file is missing → mark `[!]` "no app lines logged: ODDS_API_KEY not set, or no NBA run since the
+  merge" and stop. Don't touch workflow files.
 
----
+### B2. [ ] (after merge) NFL: did app lines arrive?
+- **Check:** `nfl-model-memory:odds_props.json.gz` and `book_prop_log.csv.gz`: report `fetched_at`, `credits_left`,
+  `markets`, events count, logged rows.
+- ⛔ BREAKPOINT: missing → mark `[!]` "Picker hasn't run with the key yet" and stop.
 
-## C. Wait for graded data (check, then usually stop)
+### B3. [ ] (after merge) Credit pace check
+- **Check:** from B1/B2 and `nhl-model-memory` (its snapshot isn't on the branch; skip NHL if absent), list each bot's
+  last `credits_left`. Flag if any is under 60 before the 25th of the month.
+- ⛔ BREAKPOINT: always stops after reporting. No code changes; the shares are the user's call.
 
-Each check is one `zcat | python` count. If the threshold isn't met, mark `[!]` "n=<count>, waiting" and move on.
-Costs almost nothing to run every few days.
+### B4. [ ] NHL favourite −1.5: back on?
+- **Files:** `nhl_predictor/live.py` line ~320 (the "Favourite -1.5" row): read only the ~20 lines above it to see how
+  `p_cover` / `covered` are built, then compute the same from `nhl-model-memory:game_log.csv.gz`.
+- **Check:** graded count, hit %, average claimed chance.
+- ⛔ BREAKPOINT: n < 50 → mark `[!]` "n=<n>, waiting". With n ≥ 50 and hit rate within 5 points of the claimed chance,
+  remove the `if r.sport == "NHL":` block in `tools/lineup/build.py` `poly_sides`; otherwise leave it and note numbers.
 
-### C1. [!] NHL favourite −1.5 puck lines back on?
-- [!] n=0, waiting: no graded Daily Lineup −1.5 history exists on any memory branch yet (the lineup doesn't log its picks).
-- **Files:** `tools/lineup/build.py`, the `if r.sport == "NHL":` block in `poly_sides` (~480).
-- **Check:** count graded NHL favourite −1.5 lean picks in the Daily Lineup history (on the memory branch).
-- ⛔ BREAKPOINT: fewer than 50 graded → stop. With 50+: remove the block only if the hit rate is within 5 points of
-  the average claimed chance; otherwise leave it and note the numbers.
-
-### C2. [!] NBA assists back in app slips?
-- [!] n=0, waiting: no book_prop_log.csv.gz on nba-model-memory yet (app lines start once PR #77 is merged).
-- **Files:** none to edit. `nba_predictor/odds.py` `weak_stats()` already restores a stat automatically.
-- **Check:** in `book_prop_log.csv.gz`, count graded `ast` rows and how often the lean was right.
-- ⛔ BREAKPOINT: always stops after the check. Mark `[!]` with n and hit %. Mark `[x]` only once n ≥ 40.
+### B5. [ ] (after merge) NBA assists back in app slips?
+- **Check:** in `nba-model-memory:book_prop_log.csv.gz`, graded `ast` rows and how often the lean was right.
+- ⛔ BREAKPOINT: always stops after the check (`weak_stats()` restores assists itself). `[x]` only once n ≥ 40.
 
 ---
 
-## D. Bigger builds (most credits; do last)
+## C. Bigger builds (most credits; do last)
 
-### D1. [!] Daily Lineup: use real app lines for player props
-- [!] NFL snapshot odds_props.json.gz not on nfl-model-memory yet (Picker hasn't run with ODDS_API_KEY / PR #77 not merged).
-- **Why:** NBA and NFL props on the page are priced against Polymarket; the bots now pull the real PrizePicks /
-  Underdog lines.
-- **Files:** `tools/lineup/build.py`: `memory()` (~80), `props()` (~704), `nfl_props()` (~787); `core/oddsapi.py`
-  `long_lines` (read its docstring only).
-- **Steps:**
-  1. NFL first: its snapshot is `MEMORY/odds_props.json.gz` on the NFL memory branch, so `memory()` can read it. Where
-     a player/stat has an app line, use that line instead of Polymarket's and label it with the app name.
-  2. NBA: its snapshot lives in the Actions cache, not the memory branch.
-- ⛔ BREAKPOINT (NBA part): the lineup builder can't reach the NBA snapshot. Stop after the NFL part; mark `[!]` "NBA
-  needs the bot to also save odds_props.json.gz to its memory branch" (that change is in `nba_predictor/odds.py`
-  `SNAP`, and it costs repo size, so it is the user's call).
-- ⛔ BREAKPOINT: if the NFL snapshot isn't on the memory branch yet (the Picker hasn't run with `ODDS_API_KEY`), stop.
+### C1. [ ] (after merge) Daily Lineup: NFL props from real app lines
+- **Files:** `tools/lineup/build.py`: `memory()` (~80), `nfl_props()` (~805); `core/oddsapi.py` `long_lines` docstring.
+- **Steps:** where `nfl-model-memory:odds_props.json.gz` has an app line for a player/stat, use it instead of the
+  Polymarket line and label it with the app name. Keep Polymarket where there is no app line.
+- ⛔ BREAKPOINT: B2 was `[!]` → stop: mark `[!]` "waiting on B2".
+- ⛔ BREAKPOINT: the NBA half needs the NBA bot to save its snapshot to `nba-model-memory` (it lives in the Actions
+  cache). Don't change that here; it's listed under "Needs the user".
 
-### D2. [!] NBA defender matchups (stats.nba.com), back-tested
-- [!] run on request.
-- **Why:** team-level matchups and player-vs-team history added almost nothing (+0.2% on points at best). Who actually
-  guarded the player may.
-- ⛔ BREAKPOINT: this needs network access to stats.nba.com, which often blocks cloud IPs, and a back-test over past
-  seasons. Run it only when the user asks for it by name. Otherwise mark `[!]` "run on request" and stop.
+### C2. [ ] NBA defender matchups (stats.nba.com), back-tested
+- ⛔ BREAKPOINT: needs network access to stats.nba.com (often blocks cloud IPs) and a multi-season back-test. Run only
+  when the user asks for it by name. Otherwise mark `[!]` "run on request" and stop.
 
 ---
 
 ## Needs the user (skip; nothing for Claude to do)
-- **Odds API plan.** The free plan (500 credits a month) is shared by the NHL, NBA and NFL bots, all paced (NBA 40%, NFL 30%, NHL 30% of the daily share). About $30/month buys
-  20K credits; check the current price. No code changes: the pacing reads the credits left.
-- **`ODDS_API_KEY` secret.** Must be set in the repository's Actions secrets for the App Lines tabs to fill in.
-- **Second Daily Lineup refresh (~8 AM Central).** This is a scheduled task in claude.ai, not repository code.
-- **NFL betting stays on app props only.** Polymarket NFL betting is paused until the sides model shows an edge.
+- **Merge PR #77** (https://github.com/ShawnBlackwood/NFL_Sheet_bot/pull/77). Main is still at a6b8976; every
+  "(after merge)" task waits on it. New commits on the branch join the PR by themselves.
+- **`ODDS_API_KEY` secret** in the repository's Actions secrets.
+- **Odds API plan.** Free plan: 500 credits/month shared by NBA (40%), NFL (30%) and NHL (30%) of the daily pace.
+- **NBA snapshot on the memory branch** (OK to save `odds_props.json.gz`, ~50–200 KB a day, to `nba-model-memory`) so
+  the Daily Lineup can use NBA app lines.
+- **Second Daily Lineup refresh (~8 AM Central):** a scheduled task in claude.ai, not repository code.
+- **NFL stays app-props only** on the apps; Polymarket NFL betting stays paused.
 
 ## Done
-- Old unused dashboard data files deleted (Dec 6). Chalkboard dropped.
-- NHL Odds API fetch put on the shared credit pacing (Dec 6).
-- College spread sign fix, NHL favourite −1.5 pause, NBA weak-stat filter on app slips (Dec 5).
+- Round 2 review (Dec 6): removed the `"manchester united": {"utd"}` alias; it made Manchester United match Leeds Utd and
+  Sheffield Utd markets.
+- Round 1 (Dec 6): soccer name aliases (2dfe1ef); NBA upsets look one slate ahead, tagged Tomorrow (1354bc1); college
+  spread chances calibrated per league, untested on real data (93d940f); NHL Odds API pacing; old dashboard files
+  deleted; Chalkboard dropped.
+- Dec 5: college spread sign fix, NHL favourite −1.5 pause, NBA weak-stat filter on app slips.
