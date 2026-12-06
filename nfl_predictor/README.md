@@ -73,7 +73,7 @@ corrections, champion models, thresholds, and a change log. Run the workflow wit
 - **Underdog Fantasy** plays the same slip as Standard (all must hit) or Insured (partial payout) using Underdog's standard multipliers (`UD_STANDARD` / `UD_INSURED` in `config.py`; check them against the app, as Underdog adjusts some picks' payouts). It is only played when those payouts make the slip profitable on average.
 - **Picker Slips** is a Google Sheets table: Risk is a dropdown column and each row is shaded Green / Yellow / Red.
 - **Simulated accounts** start at `PICKER_BANKROLL` (repository variable, $50-$100, default $100).
-  Stakes: Green 5%, Yellow 3%, Red 1.5% of the balance, with at most 25% open at once. Slips are placed
+  Stakes: Green 5%, Yellow 3%, Red 1.5% of the balance x the risk factor, x 1 - 2 by the bot's confidence in the slip (25-cent steps), with at most 25% open at once. Slips are placed
   within 24 hours of the first kickoff. PrizePicks: one entry at standard payouts (`PP_POWER`, `PP_FLEX`
   in `config.py`; a player who does not play is removed and the slip pays at the smaller size). Polymarket:
   no parlays, so the stake is split across each leg's contract at the nearest listed line, at the ask.

@@ -35,6 +35,9 @@ TAB_COLORS = {
     **{t: rgb(0.2, 0.62, 0.33) for t in ("Picker Slips", "Picker Account", "Lines Inbox", "Picker Legs")},
     "Best Bets": rgb(0.16, 0.45, 0.82),
 }
+# Tabs with a filter on the header row (the funnel on each column: sort, or show only one app / stat / team). A filter the
+# user picked survives each rewrite; only its range is moved to fit the new rows.
+FILTER_TABS = {"App Lines", "Props vs Polymarket", "Player Projections", "Likely Overs", "Suggested Picks"}
 FROZEN_COLS = {"Picker Slips": 2, "Picker Legs": 1, "Learning": 2, "Picker Account": 2, "Best Bets": 2, "Overview": 1}
 
 
@@ -53,7 +56,7 @@ NOTES = {
     "Expected Return per $1": "Average payout per $1 staked on PrizePicks. Above 1.00 = profitable on average.",
     "Underdog Return per $1": "Average payout per $1 staked on Underdog. Above 1.00 = profitable on average.",
     "Total Stake $": "Money taken from the three banks for this slip (PrizePicks + Underdog + Polymarket).",
-    "PrizePicks Stake $": "Bank money on this slip: Green 5%, Yellow 3%, Red 1.5% of the balance, whole dollars, never under $1.",
+    "PrizePicks Stake $": "Bank money on this slip: Green 5%, Yellow 3%, Red 1.5% of the balance x the risk factor, x 1 - 2 by the bot's confidence in the slip, in 25-cent steps, never under $1.",
     "PrizePicks Expected Payout $": "Stake x expected return: what the slip pays back on average.",
     "PrizePicks Max Payout $": "Payout if every pick hits.",
     "Underdog Expected Payout $": "Stake x expected return on Underdog.",
@@ -169,6 +172,11 @@ def style_requests(sheet_id, name, df, sheet_meta=None, *, user_tab=False, table
         props["tabColorStyle"] = {"rgbColor": TAB_COLORS[name]}
         fields += ",tabColorStyle"
     req.append({"updateSheetProperties": {"properties": props, "fields": fields}})
+    if name in FILTER_TABS and not table and len(df):
+        keep = (meta.get("basicFilter") or {}).get("filterSpecs") or []
+        keep = [f for f in keep if f.get("columnIndex", n_cols) < n_cols]  # a column the new tab no longer has is dropped
+        req.append({"setBasicFilter": {"filter": {"range": grid(sheet_id, 0, n_rows, 0, n_cols),
+                                                  **({"filterSpecs": keep} if keep else {})}}})
 
     # Header: dark band, white bold wrapped text, a taller row; hover notes on the less obvious columns.
     if not table:
@@ -296,5 +304,5 @@ def colour_rules(sheet_id, name, df):
 def sheet_metadata(sh) -> dict:
     """{sheetId: {bandedRanges, conditionalFormats, tables}} for every tab, in one API call."""
     meta = sh.fetch_sheet_metadata({"fields": "sheets(properties.sheetId,bandedRanges.bandedRangeId,"
-                                              "conditionalFormats.booleanRule.condition.type,tables.tableId)"})
+                                              "conditionalFormats.booleanRule.condition.type,tables.tableId,basicFilter.filterSpecs)"})
     return {s["properties"]["sheetId"]: s for s in meta.get("sheets", [])}

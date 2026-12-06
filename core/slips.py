@@ -42,11 +42,14 @@ RISK_GREEN_MIN, RISK_YELLOW_MIN = 0.45, 0.25
 STAKE_PCT = {"Green": 0.05, "Yellow": 0.03, "Red": 0.015}
 MAX_OPEN_EXPOSURE = 0.25  # never more than 25% of the balance open at once (scaled up with the risk factor, at most 60%)
 # Risk factor (env PICKER_RISK_FACTOR, 0.25 - 3.0, default 1.0): how much of the bank goes on a slip. A slip's stake is its tier's
-# share of the bank x the risk factor x a confidence multiplier (0.75x - 1.5x, rising with the chance the slip returns a profit, and
-# only for slips with a positive expected return), x the tier's feedback scale (what settled slips of that tier have really done).
+# share of the bank x the risk factor x a confidence multiplier (1x - 2x: 1x for a slip with no clear positive expected return, up
+# to 2x as the chance it returns a profit rises), x the tier's feedback scale (what settled slips of that tier have really done),
+# rounded to STAKE_STEP so a small bank still bets different amounts (whole dollars made every $10-bank slip $1).
 RISK_FACTOR = float(np.clip(float(os.environ.get("PICKER_RISK_FACTOR", 1.0)), 0.25, 3.0))
 MAX_SLIP_PCT = 0.10       # one slip never takes more than 10% of the bank x min(risk factor, 2)
 TIER_SCALE = {}           # set by the Picker from core.feedback: {"Green": 1.1, ...}
+STAKE_STEP = 0.25         # stakes are rounded to 25 cents
+CONF_MAX = 2.0            # the most confident slip stakes this many times its tier's base share
 
 
 def max_open() -> float:
@@ -219,20 +222,36 @@ def belief(p_profit, ev) -> float:
     return float(np.clip((p_profit - 0.20) / 0.50, 0.0, 1.0))
 
 
+def conf_mult(conf) -> float:
+    """1x - CONF_MAX x from a 0 - 1 confidence."""
+    return 1.0 + (CONF_MAX - 1.0) * float(np.clip(np.nan_to_num(conf), 0.0, 1.0))
+
+
+def round_stake(x) -> float:
+    return float(max(MIN_STAKE, round(float(x) / STAKE_STEP) * STAKE_STEP))
+
+
+def sized_stake(base_pct, bank, conf) -> float:
+    """base_pct of the bank x the risk factor x the confidence multiplier, within the one-slip cap, never under $1."""
+    pct = min(base_pct * RISK_FACTOR * conf_mult(conf), MAX_SLIP_PCT * min(RISK_FACTOR, 2.0))
+    return round_stake(pct * bank)
+
+
 def stake_pct(risk, p_profit=None, ev=None) -> float:
-    pct = STAKE_PCT[risk] * RISK_FACTOR * (0.75 + 0.75 * belief(p_profit, ev)) * TIER_SCALE.get(risk, 1.0)
+    pct = STAKE_PCT[risk] * RISK_FACTOR * conf_mult(belief(p_profit, ev)) * TIER_SCALE.get(risk, 1.0)
     return min(pct, MAX_SLIP_PCT * min(RISK_FACTOR, 2.0))
 
 
 def stake_size(risk, bank, p_profit=None, ev=None):
-    """Bank money for one slip, in whole dollars, never under $1: see the risk factor note above."""
-    return float(max(MIN_STAKE, round(stake_pct(risk, p_profit, ev) * bank)))
+    """Bank money for one slip, rounded to STAKE_STEP, never under $1: see the risk factor note above."""
+    return round_stake(stake_pct(risk, p_profit, ev) * bank)
 
 
 def plan_stakes(slips, ledger):
     """Give every proposed slip the money each platform's bank would put on it if placed now.
 
-    Same rules as placement: Green 5% / Yellow 3% / Red 1.5% of the platform balance (min $1),
+    Same rules as placement: Green 5% / Yellow 3% / Red 1.5% of the platform balance x the risk factor, x 1 - 2 by
+    confidence (min $1),
     and all open plus planned slips together stay within MAX_OPEN_EXPOSURE of the balance.
     Earlier kickoffs get first call on the budget, since they are placed first."""
     slips = slips.copy()
@@ -265,7 +284,7 @@ def plan_stakes(slips, ledger):
         slips.loc[i, ["pp_stake", "ud_stake", "pm_cost", "pm_basket", "pm_coverage", "stake_note"]] = [
             pp, ud, cost, json.dumps(basket), f"{len(basket)}/{len(legs_i)} legs",
             "; ".join([f"planned: placed within 24 hours of kickoff; {stake_pct(s.risk, s.p_profit, s.ev):.1%} of the bank "
-                       f"(risk factor {RISK_FACTOR:g}, confidence {belief(s.p_profit, s.ev):.0%})"] + notes)]
+                       f"(risk factor {RISK_FACTOR:g}, confidence {belief(s.p_profit, s.ev):.0%} = x{conf_mult(belief(s.p_profit, s.ev)):.2f})"] + notes)]
     return slips
 
 

@@ -78,3 +78,78 @@ def test_bot_entry_points_import_like_the_workflows():
         r = subprocess.run(["python3", "-c", f"import {mod}"], cwd=os.path.join(root, folder), env=env,
                            capture_output=True, text=True)
         assert r.returncode == 0, f"{folder}/{mod}.py: {r.stderr.strip().splitlines()[-1:]}"
+
+
+def test_app_props():
+    if lineup is None:
+        return
+    now = pd.Timestamp.now(tz="UTC")
+    tip = (now + pd.Timedelta(hours=1)).isoformat()
+    base = dict(_tip=tip, _gid="2026_14_DET_ATL", _stat="Receiving Yards", Stat="Receiving Yards", Lean="Over")
+    a = pd.DataFrame([
+        dict(base, Player="Amon-Ra St. Brown", App="PrizePicks", Line=60.5, Projection=75.0, **{"Chance %": 61.0}, Verdict="Strong"),
+        dict(base, Player="Amon-Ra St. Brown", App="Underdog", Line=60.5, Projection=75.0, **{"Chance %": 61.0}, Verdict="Strong"),
+        dict(base, Player="Amon-Ra St. Brown", App="Pick6", Line=59.5, Projection=75.0, **{"Chance %": 57.0}, Verdict="Playable"),
+        dict(base, Player="Amon-Ra St. Brown", App="ParlayPlay", Line=64.5, Projection=75.0, **{"Chance %": 52.0}, Verdict="Pass"),
+        dict(base, Player="Drake London", App="PrizePicks", Line=70.5, Projection=55.0, **{"Chance %": 60.0}, Verdict="Strong"),
+    ])
+    d = pd.DataFrame([dict(sport="NFL", id="401", aab="DET", hab="ATL",
+                           ct=(now + pd.Timedelta(hours=1)).tz_convert("America/Chicago"))])
+    real = lineup.memory
+    lineup.memory = lambda branch, path: a if branch == "nfl-model-memory" else pd.DataFrame()
+    try:
+        out = lineup.app_props(d)
+    finally:
+        lineup.memory = real
+    assert len(out) == 1, out  # Drake London's projection is under his Over line: dropped
+    p = out[0]
+    assert "PrizePicks" in p["pick"] and "Underdog" in p["pick"] and "60.5" in p["pick"], p["pick"]
+    assert len(p["alts"]) == 1 and "Pick6" in p["alts"][0]["pick"], p["alts"]  # the Pass row (ParlayPlay) is ignored
+
+
+def test_stakes_scale_with_confidence(monkeypatch):
+    """A $10 bank still bets different amounts: more on confident slips and bets, within the one-slip cap, never under $1."""
+    import pandas as pd
+    from core import bet_account, slips
+    monkeypatch.setattr(slips, "RISK_FACTOR", 2.0)  # what the workflows run with
+    rf, cap = slips.RISK_FACTOR, slips.MAX_SLIP_PCT * min(slips.RISK_FACTOR, 2.0)
+    low, high = slips.stake_size("Green", 10.0, 0.30, 1.02), slips.stake_size("Green", 10.0, 0.70, 1.40)
+    assert low < high <= max(1.0, cap * 10.0) and low >= 1.0
+    assert slips.stake_size("Red", 10.0, 0.05, 1.0) == 1.0
+    for x in (low, high, slips.stake_size("Yellow", 37.0, 0.40, 1.2)):
+        assert abs(x / slips.STAKE_STEP - round(x / slips.STAKE_STEP)) < 1e-9
+    big = slips.stake_size("Green", 100.0, 0.70, 1.40)
+    assert abs(big - min(slips.STAKE_PCT["Green"] * rf * slips.CONF_MAX, cap) * 100.0) <= slips.STAKE_STEP
+    tip = (pd.Timestamp.now(tz="UTC") + pd.Timedelta(hours=2)).isoformat()
+    now = pd.Timestamp.now(tz="UTC")
+    stamp = "2099-01-01 00:00"
+    cands = pd.DataFrame([{"bet_id": "a", "league": "CBB", "game_id": "1", "pick": "A", "spec": {}, "price": 0.50, "chance": 0.53, "tip_utc": tip},
+                          {"bet_id": "b", "league": "CBB", "game_id": "2", "pick": "B", "spec": {}, "price": 0.50, "chance": 0.60, "tip_utc": tip}])
+    acct = bet_account.place(bet_account.load(__import__("pathlib").Path("/nonexistent")), cands, stamp, now)
+    st = dict(zip(acct.bet_id, acct.stake))
+    if len(st) == 2:  # both fit under the money-at-risk limit at this risk factor
+        assert st["a"] < st["b"]
+    assert st["a"] >= 1.0
+
+
+def test_app_props_parlayplay_is_comparison_only():
+    """ParlayPlay's line never becomes the main pick (even at the highest chance), and a prop only ParlayPlay posts is left out."""
+    if lineup is None:
+        return
+    now = pd.Timestamp.now(tz="UTC")
+    base = dict(_tip=(now + pd.Timedelta(hours=1)).isoformat(), _gid="2026_14_DET_ATL", _stat="Receiving Yards",
+                Stat="Receiving Yards", Lean="Over", Projection=80.0, Verdict="Strong")
+    a = pd.DataFrame([
+        dict(base, Player="Amon-Ra St. Brown", App="ParlayPlay", Line=55.5, **{"Chance %": 66.0}),
+        dict(base, Player="Amon-Ra St. Brown", App="PrizePicks", Line=60.5, **{"Chance %": 61.0}),
+        dict(base, Player="Jahmyr Gibbs", App="ParlayPlay", Line=30.5, **{"Chance %": 65.0}),
+    ])
+    d = pd.DataFrame([dict(sport="NFL", id="401", aab="DET", hab="ATL", ct=(now + pd.Timedelta(hours=1)).tz_convert("America/Chicago"))])
+    real = lineup.memory
+    lineup.memory = lambda branch, path: a if branch == "nfl-model-memory" else pd.DataFrame()
+    try:
+        out = lineup.app_props(d)
+    finally:
+        lineup.memory = real
+    assert len(out) == 1 and "(PrizePicks)" in out[0]["pick"] and "60.5" in out[0]["pick"], out
+    assert any("ParlayPlay" in x["pick"] for x in out[0]["alts"]), out[0]["alts"]  # still shown, for comparison

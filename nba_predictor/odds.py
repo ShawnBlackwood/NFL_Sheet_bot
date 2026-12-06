@@ -97,7 +97,8 @@ def estimates(proj, chances, injuries=None) -> pd.DataFrame:
                     "Min (recent)": round(float(p.form_min), 1) if pd.notna(p.get("form_min")) else np.nan,
                     "Injury": inj.get(p.player_id, "")})
     df = pd.DataFrame(out)
-    return df.sort_values(["_tip", "Chance %"], ascending=[True, False]).reset_index(drop=True)
+    df["_c"] = df.App.isin(oddsapi.COMPARE_ONLY)  # comparison-only apps (ParlayPlay) after the apps the user plays
+    return df.sort_values(["_tip", "_c", "Chance %"], ascending=[True, True, False]).drop(columns="_c").reset_index(drop=True)
 
 
 def tab(proj, chances, injuries) -> pd.DataFrame:
@@ -137,7 +138,8 @@ def weak_stats(bl=None) -> set:
 
 
 def board(proj) -> pd.DataFrame:
-    """Pick'em app lines as candidate slip legs, PrizePicks first (one line per player and stat), without weak stats."""
+    """Pick'em app lines as candidate slip legs, PrizePicks first (one line per player and stat), without weak stats or
+    comparison-only apps (ParlayPlay)."""
     d = lines(proj)
     if d.empty:
         return d
@@ -145,6 +147,7 @@ def board(proj) -> pd.DataFrame:
     if weak:
         print(f"App board: leaving {', '.join(sorted(STATS.get(s, s) for s in weak))} out of slips (below break-even)")
     d = d[d.dfs & ~d.stat.isin(weak)].copy()
+    d = d[~d.Book.isin(oddsapi.COMPARE_ONLY)]
     d["_o"] = d.Book.map({"PrizePicks": 0, "Underdog": 1}).fillna(2)
     return d.sort_values("_o").drop_duplicates(["ix", "stat"]).drop(columns="_o")
 

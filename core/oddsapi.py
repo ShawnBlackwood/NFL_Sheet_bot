@@ -28,6 +28,11 @@ HOST = "https://api.the-odds-api.com/v4/sports"
 DFS = {"prizepicks": "PrizePicks", "underdog": "Underdog", "pick6": "DraftKings Pick6", "betr_us_dfs": "Betr",
        "parlayplay": "ParlayPlay", "dabble_au": "Dabble"}
 REGIONS = os.environ.get("ODDS_REGIONS", "us_dfs")
+# Apps whose lines are dropped everywhere (comma-separated keys, env PICKEM_SKIP; none by default).
+SKIP_BOOKS = {b.strip() for b in os.environ.get("PICKEM_SKIP", "").split(",") if b.strip()}
+# Apps the user doesn't play but keeps for comparison (display names): shown on the App Lines tabs after the other apps and as
+# alternatives on the Daily Lineup, never used as a slip leg or as the Lineup's main pick.
+COMPARE_ONLY = {"ParlayPlay"}
 STALE_HOURS = 30
 
 
@@ -138,6 +143,8 @@ def long_lines(snap, proj: pd.DataFrame, market_stat: dict, name_col: str = "pla
             continue  # a reused snapshot can hold games that have started
         day = tip.astimezone(ET).strftime("%Y-%m-%d")
         for bk in ev.get("bookmakers", []):
+            if bk["key"] in SKIP_BOOKS:
+                continue
             for m in bk.get("markets", []):
                 stat = market_stat.get(m["key"])
                 if not stat:
