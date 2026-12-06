@@ -130,3 +130,26 @@ def test_stakes_scale_with_confidence(monkeypatch):
     if len(st) == 2:  # both fit under the money-at-risk limit at this risk factor
         assert st["a"] < st["b"]
     assert st["a"] >= 1.0
+
+
+def test_app_props_parlayplay_is_comparison_only():
+    """ParlayPlay's line never becomes the main pick (even at the highest chance), and a prop only ParlayPlay posts is left out."""
+    if lineup is None:
+        return
+    now = pd.Timestamp.now(tz="UTC")
+    base = dict(_tip=(now + pd.Timedelta(hours=1)).isoformat(), _gid="2026_14_DET_ATL", _stat="Receiving Yards",
+                Stat="Receiving Yards", Lean="Over", Projection=80.0, Verdict="Strong")
+    a = pd.DataFrame([
+        dict(base, Player="Amon-Ra St. Brown", App="ParlayPlay", Line=55.5, **{"Chance %": 66.0}),
+        dict(base, Player="Amon-Ra St. Brown", App="PrizePicks", Line=60.5, **{"Chance %": 61.0}),
+        dict(base, Player="Jahmyr Gibbs", App="ParlayPlay", Line=30.5, **{"Chance %": 65.0}),
+    ])
+    d = pd.DataFrame([dict(sport="NFL", id="401", aab="DET", hab="ATL", ct=(now + pd.Timedelta(hours=1)).tz_convert("America/Chicago"))])
+    real = lineup.memory
+    lineup.memory = lambda branch, path: a if branch == "nfl-model-memory" else pd.DataFrame()
+    try:
+        out = lineup.app_props(d)
+    finally:
+        lineup.memory = real
+    assert len(out) == 1 and "(PrizePicks)" in out[0]["pick"] and "60.5" in out[0]["pick"], out
+    assert any("ParlayPlay" in x["pick"] for x in out[0]["alts"]), out[0]["alts"]  # still shown, for comparison

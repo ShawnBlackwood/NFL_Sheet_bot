@@ -28,8 +28,11 @@ HOST = "https://api.the-odds-api.com/v4/sports"
 DFS = {"prizepicks": "PrizePicks", "underdog": "Underdog", "pick6": "DraftKings Pick6", "betr_us_dfs": "Betr",
        "parlayplay": "ParlayPlay", "dabble_au": "Dabble"}
 REGIONS = os.environ.get("ODDS_REGIONS", "us_dfs")
-# Apps the user doesn't play: their lines are dropped everywhere (App Lines tabs, slips, the Daily Lineup). Comma-separated keys.
-SKIP_BOOKS = {b.strip() for b in os.environ.get("PICKEM_SKIP", "parlayplay").split(",") if b.strip()}
+# Apps whose lines are dropped everywhere (comma-separated keys, env PICKEM_SKIP; none by default).
+SKIP_BOOKS = {b.strip() for b in os.environ.get("PICKEM_SKIP", "").split(",") if b.strip()}
+# Apps the user doesn't play but keeps for comparison (display names): shown on the App Lines tabs after the other apps and as
+# alternatives on the Daily Lineup, never used as a slip leg or as the Lineup's main pick.
+COMPARE_ONLY = {"ParlayPlay"}
 STALE_HOURS = 30
 
 

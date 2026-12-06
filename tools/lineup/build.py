@@ -875,12 +875,12 @@ def nfl_props(d, max_age_h=8):
 
 APP_BE = .542  # a 6-pick PrizePicks / Underdog Flex pays at this hit rate per leg
 APP_ORDER = {"PrizePicks": 0, "Underdog": 1}
-SKIP_APPS = {"ParlayPlay"}  # apps the user doesn't play (files saved before core.oddsapi.SKIP_BOOKS can still hold them)
+COMPARE_APPS = {"ParlayPlay"}  # kept for comparison: listed as alternatives, never the main pick (as core.oddsapi.COMPARE_ONLY)
 APP_SRC = (("NBA", "nba-model-memory"), ("NFL", "nfl-model-memory"))
 
 
 def app_props(d, per_game=5, max_age_h=30):
-    """Real pick'em app lines (PrizePicks, Underdog, Pick6; never ParlayPlay) with the NBA and NFL bots' Over/Under estimate: each bot
+    """Real pick'em app lines (PrizePicks, Underdog, Pick6; ParlayPlay only as a comparison alternative) with the NBA and NFL bots' Over/Under estimate: each bot
     saves its App Lines tab to its memory branch (app_lines.csv.gz). One line per player and stat (the app whose line the bot
     likes most), the other apps' lines as alternatives, and the same projection check as every other prop. The bar to clear
     is the Flex break-even (54.2% a leg), not a market price."""
@@ -893,8 +893,7 @@ def app_props(d, per_game=5, max_age_h=30):
         if not len(a) or "_gid" not in a:
             continue
         tip = pd.to_datetime(a._tip, utc=True, errors="coerce")
-        a = a[(tip > now) & (tip < now + pd.Timedelta(hours=max_age_h)) & a.Verdict.isin(["Strong", "Playable"])
-              & ~a.App.isin(SKIP_APPS)].copy()
+        a = a[(tip > now) & (tip < now + pd.Timedelta(hours=max_age_h)) & a.Verdict.isin(["Strong", "Playable"])].copy()
         for gid, g in a.groupby("_gid"):
             if sport == "NBA":
                 r = by_id.get(str(gid))
@@ -906,7 +905,10 @@ def app_props(d, per_game=5, max_age_h=30):
             rows = []
             for (player, st), x in g.groupby(["Player", "_stat"]):
                 x = x.assign(_o=x.App.map(APP_ORDER).fillna(2)).sort_values(["Chance %", "_o"], ascending=[False, True])
-                b = x.iloc[0]
+                main = x[~x.App.isin(COMPARE_APPS)]
+                if not len(main):
+                    continue  # only a comparison app posted it: not playable on the user's apps
+                b = main.iloc[0]
                 stat = PROP_NAME.get(st, st) if sport == "NBA" else st
                 q, ln, side, proj = float(b["Chance %"]) / 100, float(b.Line), str(b.Lean), float(b.Projection)
                 text = f"{side} {ln:g}"
@@ -914,7 +916,7 @@ def app_props(d, per_game=5, max_age_h=30):
                 if not verdict.startswith("Viable"):
                     continue  # the projection has to back the call, as for every other prop
                 tier = "My pick" if q >= .58 else "Lean"
-                same = [str(v) for v in x[(x.Line == b.Line) & (x.Lean == b.Lean)].App]  # every app posting this exact line
+                same = [str(v) for v in main[(main.Line == b.Line) & (main.Lean == b.Lean)].App]  # every played app posting this line
                 alts = []
                 for _, y in x[(x.Line != b.Line) | (x.Lean != b.Lean)].drop_duplicates(["Line", "Lean"]).iterrows():
                     t2, l2, q2 = f"{y.Lean} {float(y.Line):g}", float(y.Line), float(y["Chance %"]) / 100
