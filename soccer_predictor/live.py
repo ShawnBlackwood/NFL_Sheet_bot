@@ -285,7 +285,9 @@ def run_account(preds, m, now):
         k, p = max(picks, key=lambda kp: kp[1])
         rows.append({"bet_id": f"{x['id']}:{k}", "league": LEAGUES[x["league"]], "game_id": str(x["id"]),
                      "pick": f"{x['away']} at {x['home']} · {model.label(k, x['home'], x['away'])}", "spec": {"key": k},
-                     "price": min(p + BOOK_MARGIN, 0.97), "chance": p, "tip_utc": x["date"].isoformat()})
+                     "price": min(p + BOOK_MARGIN, 0.97), "chance": p, "tip_utc": x["date"].isoformat(),
+                     # no market price to measure an edge against, so confidence is the bot's own chance: 60% -> 0, 85%+ -> 1
+                     "conf": float(np.clip((p - 0.60) / 0.25, 0.0, 1.0))})
     cands = pd.DataFrame(rows).sort_values("chance", ascending=False) if rows else None
     acct = bet_account.place(acct, cands, stamp, now)
     acct.to_csv(ACCOUNT_FILE, index=False, compression="gzip")

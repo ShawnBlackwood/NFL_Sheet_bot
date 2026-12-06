@@ -53,7 +53,7 @@ NOTES = {
     "Expected Return per $1": "Average payout per $1 staked on PrizePicks. Above 1.00 = profitable on average.",
     "Underdog Return per $1": "Average payout per $1 staked on Underdog. Above 1.00 = profitable on average.",
     "Total Stake $": "Money taken from the three banks for this slip (PrizePicks + Underdog + Polymarket).",
-    "PrizePicks Stake $": "Bank money on this slip: Green 5%, Yellow 3%, Red 1.5% of the balance, whole dollars, never under $1.",
+    "PrizePicks Stake $": "Bank money on this slip: Green 5%, Yellow 3%, Red 1.5% of the balance x the risk factor, x 1 - 2 by the bot's confidence in the slip, in 25-cent steps, never under $1.",
     "PrizePicks Expected Payout $": "Stake x expected return: what the slip pays back on average.",
     "PrizePicks Max Payout $": "Payout if every pick hits.",
     "Underdog Expected Payout $": "Stake x expected return on Underdog.",

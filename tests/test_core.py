@@ -105,3 +105,28 @@ def test_app_props():
     p = out[0]
     assert "PrizePicks" in p["pick"] and "Underdog" in p["pick"] and "60.5" in p["pick"], p["pick"]
     assert len(p["alts"]) == 1 and "Pick6" in p["alts"][0]["pick"], p["alts"]  # the Pass row (ParlayPlay) is ignored
+
+
+def test_stakes_scale_with_confidence(monkeypatch):
+    """A $10 bank still bets different amounts: more on confident slips and bets, within the one-slip cap, never under $1."""
+    import pandas as pd
+    from core import bet_account, slips
+    monkeypatch.setattr(slips, "RISK_FACTOR", 2.0)  # what the workflows run with
+    rf, cap = slips.RISK_FACTOR, slips.MAX_SLIP_PCT * min(slips.RISK_FACTOR, 2.0)
+    low, high = slips.stake_size("Green", 10.0, 0.30, 1.02), slips.stake_size("Green", 10.0, 0.70, 1.40)
+    assert low < high <= max(1.0, cap * 10.0) and low >= 1.0
+    assert slips.stake_size("Red", 10.0, 0.05, 1.0) == 1.0
+    for x in (low, high, slips.stake_size("Yellow", 37.0, 0.40, 1.2)):
+        assert abs(x / slips.STAKE_STEP - round(x / slips.STAKE_STEP)) < 1e-9
+    big = slips.stake_size("Green", 100.0, 0.70, 1.40)
+    assert abs(big - min(slips.STAKE_PCT["Green"] * rf * slips.CONF_MAX, cap) * 100.0) <= slips.STAKE_STEP
+    tip = (pd.Timestamp.now(tz="UTC") + pd.Timedelta(hours=2)).isoformat()
+    now = pd.Timestamp.now(tz="UTC")
+    stamp = "2099-01-01 00:00"
+    cands = pd.DataFrame([{"bet_id": "a", "league": "CBB", "game_id": "1", "pick": "A", "spec": {}, "price": 0.50, "chance": 0.53, "tip_utc": tip},
+                          {"bet_id": "b", "league": "CBB", "game_id": "2", "pick": "B", "spec": {}, "price": 0.50, "chance": 0.60, "tip_utc": tip}])
+    acct = bet_account.place(bet_account.load(__import__("pathlib").Path("/nonexistent")), cands, stamp, now)
+    st = dict(zip(acct.bet_id, acct.stake))
+    if len(st) == 2:  # both fit under the money-at-risk limit at this risk factor
+        assert st["a"] < st["b"]
+    assert st["a"] >= 1.0
