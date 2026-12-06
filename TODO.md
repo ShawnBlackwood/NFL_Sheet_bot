@@ -46,30 +46,36 @@ Run with: `Work through TODO.md`. Tasks are ordered cheapest first. Do them top 
 
 ## B. Checks (read memory branches only, no code)
 
-### B1. [ ] NBA: app lines saved for the lineup?
+### B1. [!] NBA: app lines saved for the lineup?
+- [!] no NBA run has saved app lines yet (last memory update 05:09 UTC, before #79; odds_props: 5 games, player_points, 376 credits left). The post-merge rerun hadn't finished.
 - **Check:** on `nba-model-memory`: `app_lines.csv.gz` (rows, games, apps, Strong/Playable count), `odds_props.json.gz`
   (`fetched_at`, `credits_left`, `markets`) and `book_prop_log.csv.gz` (rows, graded).
 - ⛔ BREAKPOINT: `app_lines.csv.gz` missing → mark `[!]` "no NBA run has saved app lines yet" and stop.
 
-### B2. [ ] NFL: app lines saved for the lineup?
+### B2. [!] NFL: app lines saved for the lineup?
+- [!] waiting for the next NFL Picker run (no app_lines.csv.gz yet; odds_props: 4 games, player_reception_yds, 372 left; book_prop_log 183 rows, 0 graded).
 - **Check:** the same three files on `nfl-model-memory`.
 - ⛔ BREAKPOINT: `app_lines.csv.gz` missing → mark `[!]` "waiting for the next NFL Picker run" and stop.
 
-### B3. [ ] Credit pace
+### B3. [!] Credit pace
+- [!] reported: NBA 376, NFL 372 credits left (Dec 6 05:07 UTC). Both well above 60; no flag.
 - **Check:** the latest `credits_left` from B1 and B2 (NHL's snapshot isn't on its branch; skip it). Flag if under 60
   before the 25th of the month.
 - ⛔ BREAKPOINT: always stops after reporting. No code changes; the shares are the user's call.
 
-### B4. [ ] NFL app lines: first graded week (not before 2026-12-08)
+### B4. [!] NFL app lines: first graded week (not before 2026-12-08)
+- [!] not due until 2026-12-08.
 - **Check:** `nfl-model-memory:book_prop_log.csv.gz` rows with result OVER/UNDER: count, how often the lean was right
   (`p_over` vs 0.5 against the result), by app and by stat.
 - ⛔ BREAKPOINT: fewer than 30 graded → mark `[!]` "n=<n>, waiting".
 
-### B5. [ ] NBA assists back in app slips? (not before 2026-12-13)
+### B5. [!] NBA assists back in app slips? (not before 2026-12-13)
+- [!] not due until 2026-12-13.
 - **Check:** graded `ast` rows in `nba-model-memory:book_prop_log.csv.gz` and how often the lean was right.
 - ⛔ BREAKPOINT: always stops after the check (`weak_stats()` restores assists itself). `[x]` only once n ≥ 40.
 
-### B6. [ ] NHL favourite −1.5: back on? (not before 2026-12-20)
+### B6. [!] NHL favourite −1.5: back on? (not before 2026-12-20)
+- [!] not due until 2026-12-20.
 - **Files:** `nhl_predictor/live.py` ~320 (the "Favourite -1.5" row): read only the ~20 lines above it, then compute the
   same from `nhl-model-memory:game_log.csv.gz`.
 - ⛔ BREAKPOINT: fewer than 50 graded favourite −1.5 leans → mark `[!]` "n=<n>, waiting". With 50+ and a hit rate
@@ -80,7 +86,8 @@ Run with: `Work through TODO.md`. Tasks are ordered cheapest first. Do them top 
 
 ## C. Browser check (Claude in Chrome only)
 
-### C1. [ ] Daily Lineup page shows app lines (not before the 4:45 AM CT build after B1 or B2 passed)
+### C1. [!] Daily Lineup page shows app lines (not before the 4:45 AM CT build after B1 or B2 passed)
+- [!] not due: B1 and B2 haven't passed, and the next build is 4:45 AM CT Dec 6.
 - **Check:** open the Daily Lineup artifact (https://claude.ai/artifact/FDN9mGV8Gp6T2GtT9q4PGt), Player props tab.
   Report: how many picks name an app in brackets (e.g. "(PrizePicks, Underdog)"), and the build time at the top.
 - ⛔ BREAKPOINT: the page won't open, or this isn't running in Chrome → mark `[!]` and stop. Don't edit the artifact.
@@ -91,7 +98,8 @@ Run with: `Work through TODO.md`. Tasks are ordered cheapest first. Do them top 
 
 ## D. On request only
 
-### D1. [ ] NBA defender matchups (stats.nba.com), back-tested
+### D1. [!] NBA defender matchups (stats.nba.com), back-tested
+- [!] run on request.
 - ⛔ BREAKPOINT: needs network access to stats.nba.com (often blocks cloud IPs) and a multi-season back-test. Run only
   when the user asks for it by name. Otherwise mark `[!]` "run on request" and stop.
 
