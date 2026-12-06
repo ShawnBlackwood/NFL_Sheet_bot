@@ -26,7 +26,7 @@ from core.polymarket import norm_name
 ET = ZoneInfo("America/New_York")
 HOST = "https://api.the-odds-api.com/v4/sports"
 DFS = {"prizepicks": "PrizePicks", "underdog": "Underdog", "pick6": "DraftKings Pick6", "betr_us_dfs": "Betr",
-       "dabble_au": "Dabble"}
+       "parlayplay": "ParlayPlay", "dabble_au": "Dabble"}
 REGIONS = os.environ.get("ODDS_REGIONS", "us_dfs")
 STALE_HOURS = 30
 

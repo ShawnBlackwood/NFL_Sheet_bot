@@ -65,3 +65,16 @@ if __name__ == "__main__":
             fn()
             print("ok", name)
     print("skipped:", [m for m, v in (("nba odds", nba_odds), ("lineup build", lineup)) if v is None])
+
+
+def test_bot_entry_points_import_like_the_workflows():
+    """Each workflow runs its bot from the bot's own folder with no PYTHONPATH: every module must reach `core` through
+    config.py. (Dec 6, 2026: nba_predictor/odds.py imported core first and the NBA run crashed.)"""
+    import os
+    import subprocess
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    for folder, mod in (("nba_predictor", "odds"), ("nfl_predictor", "odds"), ("nhl_predictor", "odds")):
+        r = subprocess.run(["python3", "-c", f"import {mod}"], cwd=os.path.join(root, folder), env=env,
+                           capture_output=True, text=True)
+        assert r.returncode == 0, f"{folder}/{mod}.py: {r.stderr.strip().splitlines()[-1:]}"
