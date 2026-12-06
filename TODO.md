@@ -68,13 +68,15 @@ Run with: `Work through TODO.md`. Tasks are ordered cheapest first. Do them top 
 Each check is one `zcat | python` count. If the threshold isn't met, mark `[!]` "n=<count>, waiting" and move on.
 Costs almost nothing to run every few days.
 
-### C1. [ ] NHL favourite −1.5 puck lines back on?
+### C1. [!] NHL favourite −1.5 puck lines back on?
+- [!] n=0, waiting: no graded Daily Lineup −1.5 history exists on any memory branch yet (the lineup doesn't log its picks).
 - **Files:** `tools/lineup/build.py`, the `if r.sport == "NHL":` block in `poly_sides` (~480).
 - **Check:** count graded NHL favourite −1.5 lean picks in the Daily Lineup history (on the memory branch).
 - ⛔ BREAKPOINT: fewer than 50 graded → stop. With 50+: remove the block only if the hit rate is within 5 points of
   the average claimed chance; otherwise leave it and note the numbers.
 
-### C2. [ ] NBA assists back in app slips?
+### C2. [!] NBA assists back in app slips?
+- [!] n=0, waiting: no book_prop_log.csv.gz on nba-model-memory yet (app lines start once PR #77 is merged).
 - **Files:** none to edit. `nba_predictor/odds.py` `weak_stats()` already restores a stat automatically.
 - **Check:** in `book_prop_log.csv.gz`, count graded `ast` rows and how often the lean was right.
 - ⛔ BREAKPOINT: always stops after the check. Mark `[!]` with n and hit %. Mark `[x]` only once n ≥ 40.
@@ -83,7 +85,8 @@ Costs almost nothing to run every few days.
 
 ## D. Bigger builds (most credits; do last)
 
-### D1. [ ] Daily Lineup: use real app lines for player props
+### D1. [!] Daily Lineup: use real app lines for player props
+- [!] NFL snapshot odds_props.json.gz not on nfl-model-memory yet (Picker hasn't run with ODDS_API_KEY / PR #77 not merged).
 - **Why:** NBA and NFL props on the page are priced against Polymarket; the bots now pull the real PrizePicks /
   Underdog lines.
 - **Files:** `tools/lineup/build.py`: `memory()` (~80), `props()` (~704), `nfl_props()` (~787); `core/oddsapi.py`
@@ -97,7 +100,8 @@ Costs almost nothing to run every few days.
   `SNAP`, and it costs repo size, so it is the user's call).
 - ⛔ BREAKPOINT: if the NFL snapshot isn't on the memory branch yet (the Picker hasn't run with `ODDS_API_KEY`), stop.
 
-### D2. [ ] NBA defender matchups (stats.nba.com), back-tested
+### D2. [!] NBA defender matchups (stats.nba.com), back-tested
+- [!] run on request.
 - **Why:** team-level matchups and player-vs-team history added almost nothing (+0.2% on points at best). Who actually
   guarded the player may.
 - ⛔ BREAKPOINT: this needs network access to stats.nba.com, which often blocks cloud IPs, and a back-test over past
