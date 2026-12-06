@@ -28,7 +28,7 @@ Run with: `Work through TODO.md`. Tasks are ordered cheapest first. Do them top 
 
 ## A. Small code tasks (no data needed)
 
-### A1. [ ] Unit test for the Daily Lineup's app-line props
+### A1. [x] Unit test for the Daily Lineup's app-line props
 - **Why:** `app_props()` (new in #79) merges apps posting the same line and lists other apps' lines as alternatives;
   nothing tests it.
 - **Files:** `tests/test_core.py` (append only); read `tools/lineup/build.py` `app_props()` (grep it) and nothing else.

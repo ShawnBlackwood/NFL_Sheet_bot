@@ -78,3 +78,30 @@ def test_bot_entry_points_import_like_the_workflows():
         r = subprocess.run(["python3", "-c", f"import {mod}"], cwd=os.path.join(root, folder), env=env,
                            capture_output=True, text=True)
         assert r.returncode == 0, f"{folder}/{mod}.py: {r.stderr.strip().splitlines()[-1:]}"
+
+
+def test_app_props():
+    if lineup is None:
+        return
+    now = pd.Timestamp.now(tz="UTC")
+    tip = (now + pd.Timedelta(hours=1)).isoformat()
+    base = dict(_tip=tip, _gid="2026_14_DET_ATL", _stat="Receiving Yards", Stat="Receiving Yards", Lean="Over")
+    a = pd.DataFrame([
+        dict(base, Player="Amon-Ra St. Brown", App="PrizePicks", Line=60.5, Projection=75.0, **{"Chance %": 61.0}, Verdict="Strong"),
+        dict(base, Player="Amon-Ra St. Brown", App="Underdog", Line=60.5, Projection=75.0, **{"Chance %": 61.0}, Verdict="Strong"),
+        dict(base, Player="Amon-Ra St. Brown", App="Pick6", Line=59.5, Projection=75.0, **{"Chance %": 57.0}, Verdict="Playable"),
+        dict(base, Player="Amon-Ra St. Brown", App="ParlayPlay", Line=64.5, Projection=75.0, **{"Chance %": 52.0}, Verdict="Pass"),
+        dict(base, Player="Drake London", App="PrizePicks", Line=70.5, Projection=55.0, **{"Chance %": 60.0}, Verdict="Strong"),
+    ])
+    d = pd.DataFrame([dict(sport="NFL", id="401", aab="DET", hab="ATL",
+                           ct=(now + pd.Timedelta(hours=1)).tz_convert("America/Chicago"))])
+    real = lineup.memory
+    lineup.memory = lambda branch, path: a if branch == "nfl-model-memory" else pd.DataFrame()
+    try:
+        out = lineup.app_props(d)
+    finally:
+        lineup.memory = real
+    assert len(out) == 1, out  # Drake London's projection is under his Over line: dropped
+    p = out[0]
+    assert "PrizePicks" in p["pick"] and "Underdog" in p["pick"] and "60.5" in p["pick"], p["pick"]
+    assert len(p["alts"]) == 1 and "Pick6" in p["alts"][0]["pick"], p["alts"]  # the Pass row (ParlayPlay) is ignored
