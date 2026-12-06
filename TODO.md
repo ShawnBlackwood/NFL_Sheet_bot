@@ -108,11 +108,10 @@ Run with: `Work through TODO.md`. Tasks are ordered cheapest first. Do them top 
 ## Needs the user (skip; nothing for Claude to do)
 - **Odds API plan.** Free plan: 500 credits/month shared by NBA (40%), NFL (30%) and NHL (30%) of the daily pace, so
   each run gets 1 market for the soonest few games. A paid plan lifts that with no code change.
-- **Second Daily Lineup refresh (~8 AM Central):** a scheduled task in claude.ai, not repository code. It would also pick
-  up the Sunday NFL app lines, which arrive after the 4:45 AM build.
 - **NFL stays app-props only** on the apps; Polymarket NFL betting stays paused.
 
 ## Done
+- Dec 6: Daily Lineup 8 AM refresh set up (scheduled task, 8:12 AM CT daily; on NFL days it runs the Picker first if its app lines are 12h+ old).
 - Dec 6: #79 (squash 7ea401b): NBA run crash fixed (core imported before config); Daily Lineup props from real app lines;
   ParlayPlay counted as an app; NBA app-line download saved to `nba-model-memory`.
 - Dec 6: #77: app lines for NBA/NFL, paced credits (NHL too), college spread fix and calibration, Daily Lineup tabs,
