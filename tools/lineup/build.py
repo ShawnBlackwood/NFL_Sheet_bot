@@ -795,6 +795,10 @@ def props(day, d, events, leans=12):
                             tier="Model lean", lock=False, anchor=False, risk=False, priced=False, alts=[], verdict=verdict,
                             note="The bot's own line, not a book's: check the line in the app"))
     out += nfl_props(d)
+    app = app_props(d)
+    # where an app line exists for a player and stat, it replaces the Polymarket line or model lean
+    have = {(x["sport"], pkey(x["player"]), x["stat"]) for x in app}
+    out = [x for x in out if (x["sport"], pkey(x["player"]), x["stat"]) not in have] + app
     priced = [x for x in out if x["priced"]]
     lean = sorted([x for x in out if not x["priced"]], key=lambda x: -x["p"])
     lean = [x for x in lean if x["sport"] == "NBA"][:leans] + [x for x in lean if x["sport"] == "NHL"][:max(4, leans // 2)]
@@ -867,6 +871,62 @@ def nfl_props(d, max_age_h=8):
             per[k] = per.get(k, 0) + 1
             kept.append(x)
     return kept
+
+
+APP_BE = .542  # a 6-pick PrizePicks / Underdog Flex pays at this hit rate per leg
+APP_ORDER = {"PrizePicks": 0, "Underdog": 1}
+APP_SRC = (("NBA", "nba-model-memory"), ("NFL", "nfl-model-memory"))
+
+
+def app_props(d, per_game=5, max_age_h=30):
+    """Real pick'em app lines (PrizePicks, Underdog, Pick6, ParlayPlay) with the NBA and NFL bots' Over/Under estimate: each bot
+    saves its App Lines tab to its memory branch (app_lines.csv.gz). One line per player and stat (the app whose line the bot
+    likes most), the other apps' lines as alternatives, and the same projection check as every other prop. The bar to clear
+    is the Flex break-even (54.2% a leg), not a market price."""
+    out = []
+    by_id = {r.id: r for r in d.itertuples()}
+    by_teams = {(r.aab, r.hab): r for r in d.itertuples() if r.sport == "NFL"}
+    now = pd.Timestamp.now(tz="UTC")
+    for sport, branch in APP_SRC:
+        a = memory(branch, "app_lines.csv.gz")
+        if not len(a) or "_gid" not in a:
+            continue
+        tip = pd.to_datetime(a._tip, utc=True, errors="coerce")
+        a = a[(tip > now) & (tip < now + pd.Timedelta(hours=max_age_h)) & a.Verdict.isin(["Strong", "Playable"])].copy()
+        for gid, g in a.groupby("_gid"):
+            if sport == "NBA":
+                r = by_id.get(str(gid))
+            else:
+                parts = str(gid).split("_")
+                r = by_teams.get((NFL_ABBR.get(parts[2], parts[2]), NFL_ABBR.get(parts[3], parts[3]))) if len(parts) == 4 else None
+            if r is None:
+                continue
+            rows = []
+            for (player, st), x in g.groupby(["Player", "_stat"]):
+                x = x.assign(_o=x.App.map(APP_ORDER).fillna(2)).sort_values(["Chance %", "_o"], ascending=[False, True])
+                b = x.iloc[0]
+                stat = PROP_NAME.get(st, st) if sport == "NBA" else st
+                q, ln, side, proj = float(b["Chance %"]) / 100, float(b.Line), str(b.Lean), float(b.Projection)
+                text = f"{side} {ln:g}"
+                verdict, gap = prop_verdict(text, ln, proj, q, None, st)
+                if not verdict.startswith("Viable"):
+                    continue  # the projection has to back the call, as for every other prop
+                tier = "My pick" if q >= .58 else "Lean"
+                same = [str(v) for v in x[(x.Line == b.Line) & (x.Lean == b.Lean)].App]  # every app posting this exact line
+                alts = []
+                for _, y in x[(x.Line != b.Line) | (x.Lean != b.Lean)].drop_duplicates(["Line", "Lean"]).iterrows():
+                    t2, l2, q2 = f"{y.Lean} {float(y.Line):g}", float(y.Line), float(y["Chance %"]) / 100
+                    safer = (l2 < ln) if side == "Over" else (l2 > ln)
+                    alts.append(dict(pick=f"{player} {t2} {stat} ({y.App})", p=round(100 * q2, 1), mkt=round(100 * APP_BE, 1),
+                                     kind="Safer alternative" if safer else "Risk alternative",
+                                     slip=prop_verdict(t2, l2, proj, q2, None, st)[0]))
+                rows.append(dict(sport=sport, t=r.ct.strftime("%-I:%M %p"), m=r.ct.hour * 60 + r.ct.minute, game=f"{r.aab} at {r.hab}",
+                                 player=player, stat=stat, proj=round(proj, 1), pick=f"{player} {text} {stat} ({', '.join(same)})",
+                                 p=round(100 * q, 1), mkt=round(100 * APP_BE, 1), tier=tier, lock=False, anchor=False,
+                                 risk=bool(tier == "My pick" and q < RISK_PICK), priced=True, verdict=verdict, agree=bool(gap > 0),
+                                 app=", ".join(same), alts=alts[:4]))
+            out += sorted(rows, key=lambda z: -z["p"])[:per_game]
+    return out
 
 
 # ---------------------------------------------------------------- Sink or Swim upset alerts

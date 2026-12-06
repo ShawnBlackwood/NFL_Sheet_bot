@@ -15,8 +15,8 @@ from zoneinfo import ZoneInfo
 import numpy as np
 import pandas as pd
 
+from config import MEMORY, PROCESSED, STAT_COLUMNS  # first: it puts the repository root (the shared `core` package) on the path
 from core import oddsapi
-from config import MEMORY, PROCESSED, STAT_COLUMNS
 
 SPORT = "americanfootball_nfl"
 # Priority order: the paced budget takes markets from the front.
@@ -26,6 +26,7 @@ MARKETS = {"player_reception_yds": "Receiving Yards", "player_receptions": "Rece
            "player_rush_attempts": "Rush Attempts", "player_pass_interceptions": "Interceptions"}
 SNAP = MEMORY / "odds_props.json.gz"
 BOOK_LOG = MEMORY / "book_prop_log.csv.gz"
+APP_LINES = MEMORY / "app_lines.csv.gz"  # this run's App Lines tab with game ids, for the Daily Lineup
 BOOK_COLS = ["game_id", "date", "player_id", "player", "stat", "book", "line", "p_over", "book_over", "projection",
              "first_logged", "actual", "result"]
 FLEX_BREAK_EVEN = 0.542
@@ -112,7 +113,7 @@ def estimates(dists) -> pd.DataFrame:
         edge = 100 * (chance - target) if target == target else np.nan
         verdict = ("Strong" if chance >= 0.58 else "Playable" if chance >= FLEX_BREAK_EVEN else "Pass") if r.dfs else \
             ("Edge" if edge == edge and edge >= 2.5 else "Pass")
-        out.append({"_tip": r.tip, "Player": p.player, "Team": p.team, "Opp": p.opp, "Pos": p.position, "Stat": r.stat,
+        out.append({"_tip": r.tip, "_gid": str(p.game_id), "_stat": r.stat, "Player": p.player, "Team": p.team, "Opp": p.opp, "Pos": p.position, "Stat": r.stat,
                     "App": r.Book, "Line": r.Line, "Projection": round(float(p.projection), 1), "Bot Over %": round(100 * p_over, 1),
                     "Lean": side, "Chance %": round(100 * chance, 1), "Edge (pts)": round(edge, 1) if edge == edge else np.nan,
                     "Verdict": verdict, "Last 8 avg": round(last.mean(), 1) if len(last) else np.nan,
@@ -121,7 +122,7 @@ def estimates(dists) -> pd.DataFrame:
                     "Defence vs position": "" if dv is None or abs(dv) < 0.5 else f"{p.opp} vs {p.position}s {dv:+.1f}",
                     "Injury factor": round(float(p.inj_factor), 2) if "inj_factor" in dists and pd.notna(p.inj_factor) and p.inj_factor != 1 else ""})
     df = pd.DataFrame(out)
-    return df.sort_values(["_tip", "Chance %"], ascending=[True, False]).drop(columns="_tip").reset_index(drop=True)
+    return df.sort_values(["_tip", "Chance %"], ascending=[True, False]).reset_index(drop=True)
 
 
 def tab(dists) -> pd.DataFrame:
@@ -129,6 +130,9 @@ def tab(dists) -> pd.DataFrame:
         return pd.DataFrame({"Note": ["App lines (PrizePicks, Underdog and others) need the Odds API key: add ODDS_API_KEY to the "
                                       "NFL Picker workflow's secrets. Until then, paste a board into the Lines Inbox tab."]})
     df = estimates(dists)
+    if len(df):
+        df.to_csv(APP_LINES, index=False, compression="gzip")  # the Daily Lineup reads this from the memory branch
+        df = df.drop(columns=["_tip", "_gid", "_stat"])
     if df.empty:
         return pd.DataFrame({"Note": ["No app lines matched this week's games yet (boards post a day or two ahead; the paced credit "
                                       "budget may also have skipped today's download)."]})
