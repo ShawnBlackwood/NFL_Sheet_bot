@@ -1,0 +1,21 @@
+# One-off check that GitHub Actions can reach stats.nba.com for defender matchup data. Runs when this file or the probe
+# script changes on the dev branch; delete both once answered.
+name: NBA matchups probe
+on:
+  push:
+    branches: [claude/dreamy-albattani-b20gvp]
+    paths: [".github/workflows/nba_matchups_probe.yml", "tools/probe/nba_matchups_probe.py"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -q requests
+      - run: python tools/probe/nba_matchups_probe.py
