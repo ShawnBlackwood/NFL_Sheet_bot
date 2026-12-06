@@ -1,14 +1,12 @@
 # To-do
 
 Bigger changes and decisions left for later (Dec 5, 2026). Easy fixes from the same review are already in.
+Done or dropped: old unused dashboard data files deleted (Dec 6); Chalkboard skipped.
 
 ## Needs you
 - [ ] **Odds API plan.** The free plan (500 credits/month) is shared by the NHL, NBA and NFL bots, so each fetch only takes a
       few markets. A paid plan (about $30/month for 20K credits; check the current price) lets every market through. Nothing
       in the code changes: the pacing reads the credits left.
-- [ ] **Old lineup assets.** The unused history and Bot Learning Progress files on the Daily Lineup artifact can be deleted
-      once you OK it.
-- [ ] **Chalkboard lines.** No feed found for Chalkboard yet; The Odds API covers PrizePicks, Underdog, Pick6 and Betr.
 
 ## Model work
 - [ ] **NBA defender matchups.** Pull stats.nba.com box-score matchups (who guarded whom, points allowed per possession) and
