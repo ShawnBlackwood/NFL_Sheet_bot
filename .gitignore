@@ -1,2 +1,5 @@
 __pycache__/
 *.pyc
+
+# NBA defender matchups downloaded on your own computer (tools/nba_matchups/download.py); they live on nba-model-memory
+data/nba_matchups/
