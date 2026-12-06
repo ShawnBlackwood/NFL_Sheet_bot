@@ -53,7 +53,8 @@ Run with: `Work through TODO.md`. Tasks are ordered cheapest first. Do them top 
   3. Inline test with a fake log, as in A1.
 - ⛔ BREAKPOINT: none expected; stop only if `py_compile` or the inline test fails after one fix.
 
-### A3. [ ] College totals: check, then calibrate like spreads
+### A3. [x] College totals: check, then calibrate like spreads
+- [x] no change needed: n=535 graded totals, bot's side won 60.7%, claimed 60.2% on average.
 - **Why:** spread chances now get a per-league calibration ("<league> · sides"); totals use the raw chance.
 - **Files:** `cbb_predictor/live.py` `learn_winners` (~392) and the spread-apply block in `main()` (~483).
 - **Steps:**
@@ -68,29 +69,34 @@ Run with: `Work through TODO.md`. Tasks are ordered cheapest first. Do them top 
 
 ## B. Checks after the merge (read memory branches, no code unless stated)
 
-### B1. [ ] (after merge) NBA: did app lines arrive?
+### B1. [!] (after merge) NBA: did app lines arrive?
+- [!] PR #77 not merged (main at a6b8976).
 - **Check:** `nba-model-memory:book_prop_log.csv.gz` exists; report rows, distinct dates, books, and graded count.
 - ⛔ BREAKPOINT: the file is missing → mark `[!]` "no app lines logged: ODDS_API_KEY not set, or no NBA run since the
   merge" and stop. Don't touch workflow files.
 
-### B2. [ ] (after merge) NFL: did app lines arrive?
+### B2. [!] (after merge) NFL: did app lines arrive?
+- [!] PR #77 not merged (main at a6b8976).
 - **Check:** `nfl-model-memory:odds_props.json.gz` and `book_prop_log.csv.gz`: report `fetched_at`, `credits_left`,
   `markets`, events count, logged rows.
 - ⛔ BREAKPOINT: missing → mark `[!]` "Picker hasn't run with the key yet" and stop.
 
-### B3. [ ] (after merge) Credit pace check
+### B3. [!] (after merge) Credit pace check
+- [!] PR #77 not merged (main at a6b8976).
 - **Check:** from B1/B2 and `nhl-model-memory` (its snapshot isn't on the branch; skip NHL if absent), list each bot's
   last `credits_left`. Flag if any is under 60 before the 25th of the month.
 - ⛔ BREAKPOINT: always stops after reporting. No code changes; the shares are the user's call.
 
-### B4. [ ] NHL favourite −1.5: back on?
+### B4. [!] NHL favourite −1.5: back on?
+- [!] n=1, waiting: 21 graded games with expected goals; 1 favourite −1.5 lean (0 hit, 50.4% claimed). All −1.5 leans: 38.1% right vs 67.1% claimed.
 - **Files:** `nhl_predictor/live.py` line ~320 (the "Favourite -1.5" row): read only the ~20 lines above it to see how
   `p_cover` / `covered` are built, then compute the same from `nhl-model-memory:game_log.csv.gz`.
 - **Check:** graded count, hit %, average claimed chance.
 - ⛔ BREAKPOINT: n < 50 → mark `[!]` "n=<n>, waiting". With n ≥ 50 and hit rate within 5 points of the claimed chance,
   remove the `if r.sport == "NHL":` block in `tools/lineup/build.py` `poly_sides`; otherwise leave it and note numbers.
 
-### B5. [ ] (after merge) NBA assists back in app slips?
+### B5. [!] (after merge) NBA assists back in app slips?
+- [!] PR #77 not merged (main at a6b8976).
 - **Check:** in `nba-model-memory:book_prop_log.csv.gz`, graded `ast` rows and how often the lean was right.
 - ⛔ BREAKPOINT: always stops after the check (`weak_stats()` restores assists itself). `[x]` only once n ≥ 40.
 
@@ -98,7 +104,8 @@ Run with: `Work through TODO.md`. Tasks are ordered cheapest first. Do them top 
 
 ## C. Bigger builds (most credits; do last)
 
-### C1. [ ] (after merge) Daily Lineup: NFL props from real app lines
+### C1. [!] (after merge) Daily Lineup: NFL props from real app lines
+- [!] PR #77 not merged (main at a6b8976).
 - **Files:** `tools/lineup/build.py`: `memory()` (~80), `nfl_props()` (~805); `core/oddsapi.py` `long_lines` docstring.
 - **Steps:** where `nfl-model-memory:odds_props.json.gz` has an app line for a player/stat, use it instead of the
   Polymarket line and label it with the app name. Keep Polymarket where there is no app line.
@@ -106,7 +113,8 @@ Run with: `Work through TODO.md`. Tasks are ordered cheapest first. Do them top 
 - ⛔ BREAKPOINT: the NBA half needs the NBA bot to save its snapshot to `nba-model-memory` (it lives in the Actions
   cache). Don't change that here; it's listed under "Needs the user".
 
-### C2. [ ] NBA defender matchups (stats.nba.com), back-tested
+### C2. [!] NBA defender matchups (stats.nba.com), back-tested
+- [!] run on request.
 - ⛔ BREAKPOINT: needs network access to stats.nba.com (often blocks cloud IPs) and a multi-season back-test. Run only
   when the user asks for it by name. Otherwise mark `[!]` "run on request" and stop.
 
