@@ -58,7 +58,6 @@ for sport, bot in (("NBA", "nba"), ("NFL", "nfl")):
     if not len(a) or "_tip" not in a:
         continue
     a["_t"] = pd.to_datetime(a._tip, utc=True, errors="coerce")
-    a["_t"] = a.groupby("_gid")._t.transform("min")  # one start time per game (the feed can post a game's lines under two times)
     a = a[a._t > now - pd.Timedelta(hours=3)]  # today's and upcoming games (a game just started stays a few hours)
     last_avg, last_hit = ("Last 10 avg", "Last 10 over line") if sport == "NBA" else ("Last 8 avg", "Last 8 over line")
     matchup = "Defence vs role" if sport == "NBA" else "Defence vs position"
