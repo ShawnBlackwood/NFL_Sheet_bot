@@ -95,8 +95,25 @@ STOP = {"fc", "cf", "sc", "ac", "afc", "al", "club", "saudi", "de", "united", "c
         "calcio", "deportivo", "as", "cs", "vs", "fk", "if", "bk", "and"}
 
 
+# Extra words Polymarket uses for a team that ESPN's name doesn't give (keys are norm_txt'd ESPN names or parts of them).
+# Alias words are kept even when short ("az"). Never add one that another team in the same league could also match.
+ALIASES = {
+    "koln": {"cologne"},
+    "az alkmaar": {"az"},
+    "internazionale": {"inter"},
+    "paris saint germain": {"psg"},
+    "wolverhampton wanderers": {"wolves"},
+    "tottenham hotspur": {"spurs"},
+    "borussia monchengladbach": {"gladbach"},
+    "atletico madrid": {"atleti"},
+    "bayern munchen": {"munich", "bayern"},
+}
+
+
 def tokens(name):
-    return {t for t in norm_txt(name).split() if t not in STOP and len(t) > 2}
+    n = " ".join(norm_txt(name).split())
+    extra = set().union(*(v for k, v in ALIASES.items() if re.search(rf"\b{k}\b", n)))
+    return {t for t in n.split() if t not in STOP and len(t) > 2} | extra
 
 
 def mentions(text, team):
@@ -482,6 +499,10 @@ def poly_sides(r, dist, events):
                 pc = cover(sp) if home else 1 - cover(-sp)
                 fav, dog = (r.home, r.away) if home else (r.away, r.home)
                 probs = {o[0]: (pc, f"{fav} {sp:+g}"), o[1]: (1 - pc, f"{dog} {-sp:+g}")}
+                if r.sport == "NHL":
+                    # Favourite -1.5 puck lines are off until about 50 are graded: 6 of 16 won (37.5%) against 66.6%
+                    # claimed (Dec 5, 2026). The underdog +1.5 side stays.
+                    probs = {k: v for k, v in probs.items() if not v[1].endswith("-1.5")}
             elif mt and over and ": " in q and mentions(q.split(": ")[0], r.home):
                 ln = float(mt.group(1))
                 po = over(ln)
@@ -880,11 +901,12 @@ def upsets(day, d):
         trust.append(dict(sport=label, helped=helped, graded=int(len(graded)), won=int(graded.dog_won.sum()) if len(graded) else 0,
                           check=f"{mod.get('flagged_upset_pct')}% upsets in the games it would have called vs {mod.get('flagged_pregame_pct')}% expected"
                           if mod.get("flagged_in_check") else ""))
-        today = called[called.date.astype(str) == day.isoformat()]
+        days = {day.isoformat()} | ({(day + timedelta(1)).isoformat()} if key == "NBA" else set())  # NBA: next slate too
+        today = called[called.date.astype(str).isin(days)]
         sl = d[d.sport.str.startswith(key)] if len(d) else d
         for x in today.itertuples():
             r = None
-            if len(sl):
+            if len(sl) and str(x.date) == day.isoformat():  # the slate only covers today
                 hit = sl[sl.id == str(x.game_id)]
                 if not len(hit):
                     names = lambda z: {z.home, z.away, z.hab, z.aab, NHL_ABBR.get(z.hab), NHL_ABBR.get(z.aab),
@@ -893,7 +915,8 @@ def upsets(day, d):
                               {NHL_ABBR.get(str(x.favourite), str(x.favourite)), NHL_ABBR.get(str(x.underdog), str(x.underdog))} <= names(z)
                               for z in sl.itertuples()]]
                 r = hit.iloc[0] if len(hit) else None
-            rows.append(dict(sport=label, t=r.ct.strftime("%-I:%M %p") if r is not None else "", m=r.ct.hour * 60 + r.ct.minute if r is not None else 9999,
+            later = str(x.date) != day.isoformat()
+            rows.append(dict(sport=label, t="Tomorrow" if later else r.ct.strftime("%-I:%M %p") if r is not None else "", m=r.ct.hour * 60 + r.ct.minute if r is not None else 9999,
                              game=f"{r.away} at {r.home}" if r is not None else f"{x.favourite} vs {x.underdog}",
                              dog=str(x.underdog), fav=str(x.favourite), p=round(100 * float(x.p_dog_bot), 1),
                              base=round(100 * float(x.p_dog_base), 1), call=str(x.call),

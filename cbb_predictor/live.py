@@ -253,6 +253,13 @@ def log_sides(edges_all, log, stamp):
     """Remember the first pre-game Polymarket spread line (home side) and total line the bot priced for each game, with the bot's
     chance of the home side covering / the over, then grade them from the final score (result 1/0, a push stays empty)."""
     sides = pd.read_csv(SIDES_FILE, dtype={"game_id": str}) if SIDES_FILE.exists() else pd.DataFrame(columns=SIDES_COLS)
+    # Spread sides logged before the Dec 6, 2026 fix could have the bot's chance for the wrong team (markets.py read the teams in
+    # the moneyline's order): drop the ones that show it, a near-certain bot chance on a line the market called close.
+    flipped = (sides.kind == "spread") & (sides.first_logged.astype(str) < "2026-12-06") & \
+        ((sides.p_bot0 < 0.05) | (sides.p_bot0 > 0.95)) & sides.market0.between(0.3, 0.7)
+    if flipped.any():
+        print(f"Sides: dropped {int(flipped.sum())} spread lines logged with the teams swapped")
+        sides = sides[~flipped].reset_index(drop=True)
     have = set(zip(sides.league, sides.game_id.astype(str), sides.kind, sides.line.astype(float)))
     teams = {(r.league, str(r.game_id)): (r.home, r.away) for r in log[log.segment == "Full Game"].itertuples()}
     key_of = {v["label"]: k for k, v in LEAGUES.items()}
@@ -382,11 +389,16 @@ ORDER = ["Overview", "Sink or Swim Upsets", "Bet Account", "CBB Best Bets", "CBB
          "Accuracy by Type", "Totals vs Market", "Accuracy by Conference", "CLV Report", "Learning", "Backtest"]
 
 
-def learn_winners(log):
-    """Fit the confidence scale of the winner chance for each league and segment on every graded game (raw first-logged chances)."""
+def learn_winners(log, sides=None):
+    """Fit the confidence scale of the winner chance for each league and segment on every graded game (raw first-logged chances),
+    and of the Polymarket spread chances ("<league> · sides") on the graded spread lines logged since the Dec 6, 2026 team-order fix."""
     g = log[log.act_margin.notna() & (log.act_margin != 0)]
     groups = {f"{LEAGUES[lg]['label']} · {seg}": (d.p_home0.astype(float), (d.act_margin > 0).astype(float))
               for (lg, seg), d in g.groupby(["league", "segment"]) if lg in LEAGUES}
+    if sides is not None and len(sides):
+        s = sides[(sides.kind == "spread") & sides.result.notna() & (sides.first_logged.astype(str) >= "2026-12-06")]
+        groups.update({f"{LEAGUES[lg]['label']} · sides": (d.p_bot0.astype(float), d.result.astype(float))
+                       for lg, d in s.groupby("league") if lg in LEAGUES})
     return calibrate.learn(MEMORY / "calibration.json", groups)
 
 
@@ -467,7 +479,13 @@ def main():
         weight(MEMORY / path, k.p_bot0 if len(k) else [], k.market0 if len(k) else [], k.result if len(k) else [], default=w)
     # winner chances: each league and segment learns how far to trust its own chances from its graded games; the sheet shows the
     # learned chance, the log keeps the raw one
-    cal = learn_winners(log)
+    cal = learn_winners(log, sides)
+    if len(edges_all):  # the sheet shows the learned spread chance; market_sides keeps the raw one
+        lab = {v["label"]: k for k, v in LEAGUES.items()}
+        for lg, i in edges_all[edges_all._type == "spreads"].groupby("League").groups.items():
+            if lg in lab:
+                edges_all.loc[i, "Bot Chance %"] = (100 * calibrate.apply(edges_all.loc[i, "Bot Chance %"].to_numpy(float) / 100,
+                                                                           cal, f"{lg} · sides")).round(1)
     shown = pred.copy()
     for (lg, seg), i in shown.groupby(["league", "segment"]).groups.items():
         shown.loc[i, "p_home"] = calibrate.apply(shown.loc[i, "p_home"].to_numpy(float), cal, f"{LEAGUES[lg]['label']} · {seg}")

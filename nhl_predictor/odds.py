@@ -8,7 +8,6 @@ import os
 from datetime import datetime, timedelta, timezone
 
 import pandas as pd
-import requests
 
 from config import MEMORY, RAW, STATS
 import core.feedback as feedback
@@ -18,13 +17,13 @@ from core.polymarket import norm_name
 BASE = "https://api.the-odds-api.com/v4/sports/icehockey_nhl"
 MARKETS = {"player_shots_on_goal": "sog", "player_points": "pts", "player_goals": "goals", "player_assists": "ast",
            "player_total_saves": "saves", "player_blocked_shots": "blk"}
-# The free plan has 500 credits a month and one slate costs about 50 credits per region, so by default only the pick'em
-# region (PrizePicks, Underdog) is fetched, at most once a day, for games in the next ODDS_HOURS hours; the snapshot is
-# reused in between (started games are dropped). ODDS_REGIONS=us,us_dfs adds the sportsbooks on a paid plan.
+# Markets in priority order: the paced budget takes them from the front. Only the pick'em region (PrizePicks, Underdog) is
+# fetched by default, at most once a day, for games in the next ODDS_HOURS hours; the snapshot is reused in between
+# (started games are dropped). ODDS_REGIONS=us,us_dfs adds the sportsbooks on a paid plan.
 REGIONS = os.environ.get("ODDS_REGIONS", "us_dfs")
 HOURS = float(os.environ.get("ODDS_HOURS", 14))
 EVERY_HOURS = float(os.environ.get("ODDS_EVERY_HOURS", 20))
-MIN_CREDITS = int(os.environ.get("ODDS_MIN_CREDITS", 25))
+SHARE = float(os.environ.get("ODDS_SHARE", 0.3))  # NHL's part of the shared daily credit pace
 DFS = {"prizepicks": "PrizePicks", "underdog": "Underdog"}
 SNAP = RAW / "odds_props.json.gz"
 STALE_HOURS = 30
@@ -43,48 +42,12 @@ def american(x) -> str:
 
 
 def fetch() -> dict | None:
-    """Download the next games' NHL player props; saves a snapshot and returns it. Skipped (returns the saved snapshot)
-    when the last download is under EVERY_HOURS old or the credits left are below MIN_CREDITS."""
-    old = None
-    if SNAP.exists():
-        old = json.load(gzip.open(SNAP, "rt"))
-        age_h = (datetime.now(timezone.utc) - datetime.fromisoformat(old["fetched_at"])).total_seconds() / 3600
-        left = int(float(old.get("credits_left") or 0))
-        has_lines = any(b.get("markets") for e in old.get("events", []) for b in e.get("bookmakers", []))
-        if age_h < EVERY_HOURS and has_lines:
-            print(f"Odds: using the snapshot from {age_h:.1f}h ago (credits left {left})")
-            return old
-        if left and left < MIN_CREDITS:
-            print(f"Odds: only {left} credits left this month; keeping the old snapshot")
-            return old
-    key = os.environ["ODDS_API_KEY"]
-    s = requests.Session()
-    events = s.get(f"{BASE}/events", params={"apiKey": key}, timeout=60)
-    events.raise_for_status()
-    soon = datetime.now(timezone.utc) + timedelta(hours=HOURS)
-    out = []
-    remaining = events.headers.get("x-requests-remaining")
-    for e in events.json():
-        start = datetime.fromisoformat(e["commence_time"].replace("Z", "+00:00"))
-        if start > soon or start < datetime.now(timezone.utc):
-            continue
-        r = s.get(f"{BASE}/events/{e['id']}/odds", timeout=60,
-                  params={"apiKey": key, "regions": REGIONS, "markets": ",".join(MARKETS), "oddsFormat": "american"})
-        if r.status_code != 200:
-            print(f"Odds: event {e['id']} -> HTTP {r.status_code}")
-            continue
-        remaining = r.headers.get("x-requests-remaining", remaining)
-        out.append(r.json())
-    if not out:
-        # Nothing starts soon (the games list is free); keep the old snapshot so the next run tries again.
-        print(f"Odds: no NHL games in the next {HOURS:.0f}h; nothing downloaded (credits left {remaining})")
-        return old
-    snap = {"fetched_at": datetime.now(timezone.utc).isoformat(), "credits_left": remaining, "events": out}
-    with gzip.open(SNAP, "wt") as f:
-        json.dump(snap, f)
-    print(f"Odds: {len(out)} games, {sum(len(b['markets']) for e in out for b in e['bookmakers'])} book-markets, "
-          f"credits left {remaining}")
-    return snap
+    """Download the next games' NHL player props, paced like the NBA and NFL bots (core.oddsapi.fetch): the three share one
+    key and its monthly credits, so each run takes NHL's share of an even daily pace (credits left / days left x SHARE),
+    never touches the last 25, and fetches only as many markets as fit, shots on goal first. Reuses the snapshot when it is
+    under EVERY_HOURS old. NBA 0.4 + NFL 0.3 + NHL 0.3 = the whole daily pace."""
+    from core import oddsapi
+    return oddsapi.fetch("icehockey_nhl", list(MARKETS), SNAP, hours=HOURS, every_hours=EVERY_HOURS, share=SHARE)
 
 
 def load() -> dict | None:

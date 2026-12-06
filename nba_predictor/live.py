@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 import numpy as np
 import pandas as pd
 
+import odds
 import props
 import upsets
 import fades
@@ -233,7 +234,7 @@ def clv_tab(log) -> pd.DataFrame:
 
 
 # ------------------------------------------------------------------- picker
-def score_legs(proj, dists, inbox, tips, injuries, fb=None) -> pd.DataFrame:
+def score_legs(proj, dists, inbox, tips, injuries, fb=None, board=None) -> pd.DataFrame:
     """Candidate legs with the model's chance for the better side, plus the matching Polymarket price."""
     pm, _ = props.polymarket_props()
     out_ids = set(injuries[injuries.status == "Out"].player_id) if len(injuries) else set()
@@ -284,7 +285,15 @@ def score_legs(proj, dists, inbox, tips, injuries, fb=None) -> pd.DataFrame:
         if stat and len(hit):
             p = hit.iloc[0]
             leg(p, stat, line, "Your board", nearest(p, stat, line))
-    if not rows and not pm.empty:  # empty inbox: the live Polymarket lines
+    if not rows and board is not None and len(board):  # empty inbox: the real PrizePicks / Underdog boards (The Odds API)
+        for r in board.itertuples():
+            if r.ix not in proj.index:
+                continue  # ruled out
+            p = proj.loc[r.ix]
+            leg(p, r.stat, r.Line, f"{r.Book} board", nearest(p, r.stat, r.Line))
+        if rows:
+            return pd.DataFrame(rows)
+    if not rows and not pm.empty:  # no board either: the live Polymarket lines
         for r in pm.itertuples():
             if r.liquidity is None or r.liquidity < props.MIN_LIQUIDITY:
                 continue
@@ -351,7 +360,13 @@ def run_picker(proj, dists, injuries, inbox, stamp, log):
     tips = tipoffs()
     now_et = datetime.now(ET).replace(tzinfo=None)
     fb = build_feedback(log, slips)
-    legs = score_legs(proj, dists, inbox, tips, injuries, fb)
+    board = None
+    if inbox.empty and odds.configured():
+        try:
+            board = odds.board(proj)
+        except Exception as ex:  # noqa: BLE001 - the board is extra; Polymarket lines still work
+            print(f"Picker: app board skipped ({ex})")
+    legs = score_legs(proj, dists, inbox, tips, injuries, fb, board)
     if len(legs):
         legs = legs[pd.to_datetime(legs.kickoff) > now_et]
     slips = refresh_proposals(slips, build_slips(legs), stamp, CURRENT_SEASON, 0)
@@ -383,10 +398,10 @@ def totals_tab() -> pd.DataFrame:
 
 # ------------------------------------------------------------------ sheets
 styling.configure(
-    tab_colors={**{t: styling.rgb(0.16, 0.45, 0.82) for t in ("Best Bets", "Props vs Polymarket", "Likely Overs", "Picker Slips")},
+    tab_colors={**{t: styling.rgb(0.16, 0.45, 0.82) for t in ("Best Bets", "App Lines", "Props vs Polymarket", "Likely Overs", "Picker Slips")},
                 **{t: styling.rgb(0.93, 0.55, 0.13) for t in ("Player Projections", "Games")},
                 **{t: styling.rgb(0.45, 0.47, 0.52) for t in ("Overview", "Backtest", "Prop Accuracy", "Accuracy by Division", "Accuracy by Type", "Totals vs Market", "Model Comparison", "CLV Report", "Picker Feedback")}},
-    frozen_cols={"Player Projections": 1, "Props vs Polymarket": 1, "Likely Overs": 1, "Picker Slips": 2, "Picker Account": 2,
+    frozen_cols={"Player Projections": 1, "App Lines": 1, "Props vs Polymarket": 1, "Likely Overs": 1, "Picker Slips": 2, "Picker Account": 2,
                  "Picker Legs": 1})
 
 
@@ -395,7 +410,7 @@ def publish_sheet(analysis, picker_tabs):
     sh = gsheets.open_sheet(SPREADSHEET_ID)
     tabs = {**analysis, **picker_tabs}
     write_picker_tabs(sh, tabs, INBOX_TAB, INBOX_COLS, SLIPS_TAB, list(STATS.values()))
-    order = ["Overview", "Best Bets", "Sink or Swim Upsets", "Sink or Swim Players", "Props vs Polymarket", "Likely Overs", "Player Projections", "Games", SLIPS_TAB, ACCOUNT_TAB, LEGS_TAB,
+    order = ["Overview", "Best Bets", "App Lines", "Sink or Swim Upsets", "Sink or Swim Players", "Props vs Polymarket", "Likely Overs", "Player Projections", "Games", SLIPS_TAB, ACCOUNT_TAB, LEGS_TAB,
              ACCURACY_TAB, "Accuracy by Type", "Totals vs Market", "Accuracy by Division", "CLV Report", "Picker Feedback", "Backtest", "Model Comparison", INBOX_TAB]
     ids = {ws.title: ws.id for ws in sh.worksheets()}
     sh.batch_update({"requests": [{"updateSheetProperties": {"properties": {"sheetId": ids[n], "index": i},
@@ -435,8 +450,18 @@ def main():
     else:
         inbox = load_csv(LOCAL_INBOX, INBOX_COLS)
     slips, ledger, legs = run_picker(proj, dists, injuries, inbox, stamp, log)
+    app_tab, bl = pd.DataFrame({"Note": ["App lines were skipped this run."]}), None
+    try:  # PrizePicks / Underdog lines with the bot's Over/Under estimate; logged and graded like the Polymarket lines
+        ch = Chances(proj, dists)
+        app_tab = odds.tab(proj, ch, injuries)
+        bl = odds.log_lines(proj, ch, stamp, actuals(), final_games())
+    except Exception as ex:  # noqa: BLE001 - extra; never stop the run over it
+        print(f"App lines: skipped ({ex})")
+    acc = accuracy_tab(log)
+    if bl is not None and "Note" not in acc:
+        acc = pd.concat([acc, pd.DataFrame(odds.accuracy_rows(bl))], ignore_index=True)
     picker = {SLIPS_TAB: slips_tab(slips), ACCOUNT_TAB: account_tab(slips, ledger), LEGS_TAB: legs_tab(legs),
-              ACCURACY_TAB: accuracy_tab(log), "Accuracy by Type": type_tab(log), "Totals vs Market": totals_tab(), "Accuracy by Division": division_tab(log), "CLV Report": clv_tab(log), "Picker Feedback": feedback.tab(feedback.load(FEEDBACK_FILE)),
+              ACCURACY_TAB: acc, "App Lines": app_tab, "Accuracy by Type": type_tab(log), "Totals vs Market": totals_tab(), "Accuracy by Division": division_tab(log), "CLV Report": clv_tab(log), "Picker Feedback": feedback.tab(feedback.load(FEEDBACK_FILE)),
               "Sink or Swim Upsets": upset.safe(upsets.build, stamp), "Sink or Swim Players": upset.safe(fades.build, stamp, label="Sink or Swim Players")}
     for name, df in {**analysis, **picker}.items():
         df.to_csv(OUTPUT / f"{name.lower().replace(' ', '_')}.csv", index=False)

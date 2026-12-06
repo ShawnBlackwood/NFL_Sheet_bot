@@ -1,0 +1,67 @@
+"""Cheap regression tests for the pure helpers: Odds API pacing and pricing, NBA weak-stat filter, lineup name matching.
+Run: python3 -m pytest -q tests   (or python3 tests/test_core.py)"""
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+for p in (ROOT, ROOT / "nba_predictor", ROOT / "tools" / "lineup"):
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
+
+import pandas as pd
+
+from core import oddsapi
+
+try:
+    import odds as nba_odds  # nba_predictor/odds.py
+except Exception:  # missing package or config: skip those tests rather than install anything
+    nba_odds = None
+try:
+    import build as lineup
+except Exception:
+    lineup = None
+
+
+def test_budget():
+    dec6 = datetime(2026, 12, 6, tzinfo=timezone.utc)
+    assert oddsapi.budget(None, 0.4, dec6) >= 10 ** 5
+    assert oddsapi.budget(25, 0.4, dec6) == 0
+    assert oddsapi.budget(381, 0.4, dec6) == 5
+
+
+def test_prices():
+    assert abs(oddsapi.no_vig_over(-110, -110) - 0.5) < 1e-9
+    assert abs(oddsapi.american_prob(100) - 0.5) < 1e-9
+    assert oddsapi.name_key("Shai Gilgeous-Alexander")[1].startswith("gilgeous")
+
+
+def _log(n, right_frac):
+    k = round(n * right_frac)
+    return pd.DataFrame({"stat": ["ast"] * n, "p_over": [0.6] * n, "result": ["OVER"] * k + ["UNDER"] * (n - k)})
+
+
+def test_weak_stats():
+    if nba_odds is None:
+        return
+    empty = pd.DataFrame(columns=nba_odds.BOOK_COLS)
+    assert nba_odds.weak_stats(empty) == {"ast"}
+    assert nba_odds.weak_stats(_log(45, 0.66)) == set()
+    assert nba_odds.weak_stats(_log(45, 0.40)) == {"ast"}
+
+
+def test_mentions():
+    if lineup is None:
+        return
+    assert lineup.mentions("Will FC Köln win?", "1. FC Köln")
+    assert lineup.mentions("AZ vs Ajax", "AZ Alkmaar")
+    assert not lineup.mentions("Ajax vs PSV", "AZ Alkmaar")
+    assert not lineup.mentions("Leeds Utd vs Arsenal", "Manchester United")
+
+
+if __name__ == "__main__":
+    for name, fn in list(globals().items()):
+        if name.startswith("test_"):
+            fn()
+            print("ok", name)
+    print("skipped:", [m for m, v in (("nba odds", nba_odds), ("lineup build", lineup)) if v is None])

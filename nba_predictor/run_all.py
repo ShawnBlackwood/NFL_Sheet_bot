@@ -14,6 +14,7 @@ import pandas as pd
 import collector
 import compiler
 import model
+import odds
 import publish
 import sim
 from config import MEMORY, PROCESSED
@@ -27,6 +28,11 @@ if __name__ == "__main__":
     collector.collect_games()
     collector.collect_injuries()
     collector.collect_polymarket()
+    if odds.configured():
+        try:  # PrizePicks / Underdog lines (The Odds API), paced to the shared monthly credits
+            odds.fetch()
+        except Exception as ex:  # noqa: BLE001
+            print(f"Odds: skipped ({ex})")
     compiler.build()
     fresh = (SAVED / "dists.pkl").exists() and time.time() - (SAVED / "dists.pkl").stat().st_mtime < 30 * 3600
     if fresh:  # a back-test saved by an older version of the model (different columns or missing pieces) is not reusable
