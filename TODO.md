@@ -42,7 +42,7 @@ Run with: `Work through TODO.md`. Tasks are ordered cheapest first. Do them top 
   tests (`pytest.importorskip` or a try/except) rather than installing anything. If a test fails because the code is
   wrong (not the test), stop: mark `[!]` with the failing assert; don't fix the code.
 
-### A2. [ ] NFL: keep weak stats out of app slips (same as NBA)
+### A2. [x] NFL: keep weak stats out of app slips (same as NBA)
 - **Why:** the NBA bot already drops stats that are below the 6-pick Flex break-even on graded app lines; NFL slips don't.
 - **Files:** `nfl_predictor/odds.py` `board()` (~138); copy the pattern from `nba_predictor/odds.py` `weak_stats()`
   (grep it, read only that function).
