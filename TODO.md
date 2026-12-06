@@ -100,8 +100,8 @@ Run with: `Work through TODO.md`. Tasks are ordered cheapest first. Do them top 
 
 ### D1. [!] NBA defender matchups (stats.nba.com), back-tested
 - [!] run on request.
-- ⛔ BREAKPOINT: needs network access to stats.nba.com (often blocks cloud IPs) and a multi-season back-test. Run only
-  when the user asks for it by name. Otherwise mark `[!]` "run on request" and stop.
+- ⛔ BREAKPOINT: stats.nba.com blocks both this cloud container and GitHub Actions (Dec 6 probe: every request timed
+  out; cdn.nba.com 403). Only the user's own computer can download it. Mark `[!]` "needs the user's computer" and stop.
 
 ---
 
