@@ -875,11 +875,12 @@ def nfl_props(d, max_age_h=8):
 
 APP_BE = .542  # a 6-pick PrizePicks / Underdog Flex pays at this hit rate per leg
 APP_ORDER = {"PrizePicks": 0, "Underdog": 1}
+SKIP_APPS = {"ParlayPlay"}  # apps the user doesn't play (files saved before core.oddsapi.SKIP_BOOKS can still hold them)
 APP_SRC = (("NBA", "nba-model-memory"), ("NFL", "nfl-model-memory"))
 
 
 def app_props(d, per_game=5, max_age_h=30):
-    """Real pick'em app lines (PrizePicks, Underdog, Pick6, ParlayPlay) with the NBA and NFL bots' Over/Under estimate: each bot
+    """Real pick'em app lines (PrizePicks, Underdog, Pick6; never ParlayPlay) with the NBA and NFL bots' Over/Under estimate: each bot
     saves its App Lines tab to its memory branch (app_lines.csv.gz). One line per player and stat (the app whose line the bot
     likes most), the other apps' lines as alternatives, and the same projection check as every other prop. The bar to clear
     is the Flex break-even (54.2% a leg), not a market price."""
@@ -892,7 +893,8 @@ def app_props(d, per_game=5, max_age_h=30):
         if not len(a) or "_gid" not in a:
             continue
         tip = pd.to_datetime(a._tip, utc=True, errors="coerce")
-        a = a[(tip > now) & (tip < now + pd.Timedelta(hours=max_age_h)) & a.Verdict.isin(["Strong", "Playable"])].copy()
+        a = a[(tip > now) & (tip < now + pd.Timedelta(hours=max_age_h)) & a.Verdict.isin(["Strong", "Playable"])
+              & ~a.App.isin(SKIP_APPS)].copy()
         for gid, g in a.groupby("_gid"):
             if sport == "NBA":
                 r = by_id.get(str(gid))
