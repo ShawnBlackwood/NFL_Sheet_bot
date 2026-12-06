@@ -48,7 +48,7 @@ Run with: `Work through TODO.md`. Tasks are ordered cheapest first. Do them top 
 
 ## B. Data checks (read local logs only, no network)
 
-### B1. [ ] College over-confidence: shrink spread and moneyline chances
+### B1. [x] College over-confidence: shrink spread and moneyline chances
 - **Why:** with the swapped-team spread rows dropped, the bot's side won 59.4% (n=379) while claiming 75.1% on average.
 - **Files:** `cbb_predictor/live.py`: `log_sides` (~252) and the calibration block (~397–410); `core/calibrate.py` only
   for its `learn` / `apply` signatures.
