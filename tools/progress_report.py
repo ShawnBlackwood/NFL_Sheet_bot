@@ -221,6 +221,72 @@ for key, label in (("min_edge_game", "min edge, game markets"), ("min_edge_prop"
         lrow("NFL", "graded bets and CLV", label, "threshold", dec[key], effect="learned from results and closing prices")
 learned = pd.DataFrame(learned)
 
+
+# Leaderboard: one grade per bot and category, and overall. A category's score is how far its right % clears what a pick
+# needs (a fixed baseline per category), shrunk toward 0 on small samples (x graded / (graded + SHRINK)), so 50 lucky picks
+# can't top 800 steady ones. Overall is the categories' scores averaged, weighted by graded picks. Money (the simulated $10
+# accounts) is shown and graded but left out of Overall until enough slips settle.
+BASE = {"Game winners": 60.0,   # a plain favourite pick wins about this often
+        "Spreads": 52.4, "Totals": 52.4,  # the break-even at standard -110 juice
+        "Player props": 54.2}  # the 6-pick PrizePicks / Underdog Flex break-even per leg
+SHRINK = 150
+GRADES = [(10, "A"), (7, "A-"), (5, "B+"), (3, "B"), (1.5, "B-"), (0, "C+"), (-3, "C"), (-7, "D")]
+BOT_OF = {"CBB": "College", "WCBB": "College"}
+CATEGORY = {"Game winners right": "Game winners", "Men's winners right": "Game winners", "Women's winners right": "Game winners",
+            "Polymarket spreads right": "Spreads", "Polymarket spread leans right": "Spreads", "Spread picks hit": "Spreads",
+            "Polymarket totals right": "Totals", "Polymarket total leans right": "Totals", "Polymarket team total leans right": "Totals",
+            "Total goals O/U 5.5 right": "Totals", "Team-total picks hit": "Totals",
+            "Polymarket player prop leans right": "Player props", "Suggested picks hit": "Player props"}
+
+
+def grade(x):
+    return next((g for t, g in GRADES if x >= t), "F")
+
+
+lb = acc.assign(bot=acc.bot.replace(BOT_OF), category=acc.measure.map(CATEGORY))
+lb = lb[lb.category.notna()].assign(hits=lambda d: d.graded * d.right_pct / 100)
+lb = lb.groupby(["bot", "category"], as_index=False)[["graded", "hits"]].sum()
+# Props on real lines: NBA and NHL leans on near-even Polymarket prices (0.30-0.70, like NFL's) and every graded app / book
+# line; the prop_log ladder lines far from the real line are left out (they are easy and inflate the rate).
+for bot in ("nba", "nhl", "nfl"):
+    parts = []
+    if bot == "nba":
+        p = mem("nba", "prop_log.csv.gz")
+        p = p[p.result.isin(["OVER", "UNDER"]) & p.over_price0.fillna(p.over_price).between(0.30, 0.70)]
+        parts.append(((p.p_over0.fillna(p.p_over) > 0.5) == (p.result == "OVER")))
+    b = mem(bot, "book_prop_log.csv.gz")
+    if len(b):
+        b = b[b.result.isin(["OVER", "UNDER"])]
+        parts.append(((b.p_over.astype(float) > 0.5) == (b.result == "OVER")))
+    r = pd.concat(parts) if parts else pd.Series(dtype=bool)
+    if len(r):
+        row = {"bot": bot.upper(), "category": "Player props", "graded": int(len(r)), "hits": float(r.sum())}
+        hit = (lb.bot == row["bot"]) & (lb.category == "Player props")
+        if hit.any():  # NFL: add the app lines to its Polymarket prop leans and suggested picks
+            lb.loc[hit, ["graded", "hits"]] += [row["graded"], row["hits"]]
+        else:
+            lb = pd.concat([lb, pd.DataFrame([row])], ignore_index=True)
+lb["right_pct"] = (100 * lb.hits / lb.graded).round(1)
+lb["baseline"] = lb.category.map(BASE)
+lb["score"] = ((lb.right_pct - lb.baseline) * lb.graded / (lb.graded + SHRINK)).round(1)
+money = accts.assign(bot=accts.bot.replace(BOT_OF)).groupby("bot", as_index=False)[["staked", "profit", "slips_settled"]].sum()
+money = money.assign(category="Money", graded=money.slips_settled, right_pct=None, baseline=None,
+                     score=(100 * money.profit / money.staked.where(money.staked > 0)).round(1))
+money.loc[money.staked <= 0, "score"] = None
+overall = lb.groupby("bot").apply(lambda d: pd.Series({"graded": int(d.graded.sum()),
+                                                        "score": round(float((d.score * d.graded).sum() / d.graded.sum()), 1)}),
+                                  include_groups=False).reset_index().assign(category="Overall")
+overall["rank"] = overall.score.rank(ascending=False, method="min").astype(int)
+leader = pd.concat([overall, lb.drop(columns="hits"), money.drop(columns=["staked", "slips_settled"])], ignore_index=True)
+# Money is graded on return per dollar staked (ROI %), not on the accuracy scale: +10% or better is an A.
+leader["grade"] = [None if pd.isna(s) else (grade(s / 2) if c == "Money" else grade(s)) for s, c in zip(leader.score, leader.category)]
+leader["note"] = ["small sample" if c not in ("Overall", "Money") and n < 100 else ("no slips settled yet" if c == "Money" and not n else "")
+                  for c, n in zip(leader.category, leader.graded)]
+leader["profit"] = leader.bot.map(money.set_index("bot").profit).where(leader.category == "Money")
+leader = leader.sort_values(["category", "score"], ascending=[True, False])
+leader["graded"] = leader.graded.astype(int)
+leader = leader.astype(object).where(leader.notna(), None)
+
 code = pathlib.Path(__file__).read_text()
 now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 meta = [{"label": "gen.py", "value": code, "type": "code", "lang": "python"},
@@ -228,7 +294,9 @@ meta = [{"label": "gen.py", "value": code, "type": "code", "lang": "python"},
         {"label": "Built", "value": now}]
 (OUT / "accuracy.json").write_text(json.dumps({"rows": acc.to_dict("records"), "meta": meta}))
 (OUT / "accounts.json").write_text(json.dumps({"rows": accts.to_dict("records"), "meta": meta}))
+(OUT / "leaderboard.json").write_text(json.dumps({"rows": leader[["rank", "bot", "category", "grade", "score", "right_pct", "baseline", "graded", "profit", "note"]].to_dict("records"), "meta": meta}))
 (OUT / "learned.json").write_text(json.dumps({"rows": learned.astype(object).where(learned.notna(), None).to_dict("records"), "meta": meta}))
 print(acc.to_string())
 print(accts.to_string())
 print(learned.to_string())
+print(leader.to_string())
