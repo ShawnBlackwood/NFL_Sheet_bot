@@ -17,7 +17,7 @@ import pandas as pd
 import core.feedback as feedback
 from core import oddsapi
 from core.market import blend, read_weight
-from config import MEMORY, PROCESSED, RAW, STATS
+from config import MEMORY, PROCESSED, STATS
 
 SPORT = "basketball_nba"
 # Priority order: the paced budget takes markets from the front (the four the bot models best, then the rest).
@@ -25,7 +25,7 @@ MARKETS = {"player_points": "pts", "player_rebounds": "reb", "player_assists": "
            "player_points_rebounds_assists": "pra", "player_blocks": "blk", "player_steals": "stl",
            "player_points_rebounds": "pr", "player_points_assists": "pa", "player_rebounds_assists": "ra",
            "player_turnovers": "tov", "player_blocks_steals": "stocks"}
-SNAP = RAW / "odds_props.json.gz"
+SNAP = MEMORY / "odds_props.json.gz"  # on the memory branch, so the Daily Lineup can read the app lines too
 BOOK_LOG = MEMORY / "book_prop_log.csv.gz"
 BOOK_COLS = ["game_id", "date", "player_id", "player", "stat", "book", "line", "p_over", "book_over", "projection",
              "first_logged", "actual", "result"]

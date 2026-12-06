@@ -104,14 +104,15 @@ Run with: `Work through TODO.md`. Tasks are ordered cheapest first. Do them top 
 
 ## C. Bigger builds (most credits; do last)
 
-### C1. [!] (after merge) Daily Lineup: NFL props from real app lines
+### C1. [!] (after merge) Daily Lineup: NFL and NBA props from real app lines
 - [!] PR #77 not merged (main at a6b8976).
-- **Files:** `tools/lineup/build.py`: `memory()` (~80), `nfl_props()` (~805); `core/oddsapi.py` `long_lines` docstring.
-- **Steps:** where `nfl-model-memory:odds_props.json.gz` has an app line for a player/stat, use it instead of the
-  Polymarket line and label it with the app name. Keep Polymarket where there is no app line.
-- ⛔ BREAKPOINT: B2 was `[!]` → stop: mark `[!]` "waiting on B2".
-- ⛔ BREAKPOINT: the NBA half needs the NBA bot to save its snapshot to `nba-model-memory` (it lives in the Actions
-  cache). Don't change that here; it's listed under "Needs the user".
+- **Files:** `tools/lineup/build.py`: `memory()` (~80), `props()` (~720, NBA), `nfl_props()` (~805);
+  `core/oddsapi.py` `long_lines` docstring.
+- **Steps:** where `<sport>-model-memory:odds_props.json.gz` has an app line for a player/stat, use it instead of the
+  Polymarket line and label it with the app name. Keep Polymarket where there is no app line. One shared helper for
+  both sports; NFL first, then NBA.
+- ⛔ BREAKPOINT: do each sport only if its snapshot is on its memory branch (B1 / B2). Neither there → mark `[!]`
+  "waiting on B1/B2"; one there → do that sport, note the other.
 
 ### C2. [!] NBA defender matchups (stats.nba.com), back-tested
 - [!] run on request.
@@ -125,12 +126,11 @@ Run with: `Work through TODO.md`. Tasks are ordered cheapest first. Do them top 
   "(after merge)" task waits on it. New commits on the branch join the PR by themselves.
 - **`ODDS_API_KEY` secret** in the repository's Actions secrets.
 - **Odds API plan.** Free plan: 500 credits/month shared by NBA (40%), NFL (30%) and NHL (30%) of the daily pace.
-- **NBA snapshot on the memory branch** (OK to save `odds_props.json.gz`, ~50–200 KB a day, to `nba-model-memory`) so
-  the Daily Lineup can use NBA app lines.
 - **Second Daily Lineup refresh (~8 AM Central):** a scheduled task in claude.ai, not repository code.
 - **NFL stays app-props only** on the apps; Polymarket NFL betting stays paused.
 
 ## Done
+- NBA app-line snapshot now saved to `nba-model-memory` (user OK'd, Dec 6), so the Daily Lineup can read it.
 - Round 2 review (Dec 6): removed the `"manchester united": {"utd"}` alias; it made Manchester United match Leeds Utd and
   Sheffield Utd markets.
 - Round 1 (Dec 6): soccer name aliases (2dfe1ef); NBA upsets look one slate ahead, tagged Tomorrow (1354bc1); college
