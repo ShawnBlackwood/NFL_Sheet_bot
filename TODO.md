@@ -106,7 +106,7 @@ Costs almost nothing to run every few days.
 ---
 
 ## Needs the user (skip; nothing for Claude to do)
-- **Odds API plan.** The free plan (500 credits a month) is shared by the NHL, NBA and NFL bots. About $30/month buys
+- **Odds API plan.** The free plan (500 credits a month) is shared by the NHL, NBA and NFL bots, all paced (NBA 40%, NFL 30%, NHL 30% of the daily share). About $30/month buys
   20K credits; check the current price. No code changes: the pacing reads the credits left.
 - **`ODDS_API_KEY` secret.** Must be set in the repository's Actions secrets for the App Lines tabs to fill in.
 - **Second Daily Lineup refresh (~8 AM Central).** This is a scheduled task in claude.ai, not repository code.
@@ -114,4 +114,5 @@ Costs almost nothing to run every few days.
 
 ## Done
 - Old unused dashboard data files deleted (Dec 6). Chalkboard dropped.
+- NHL Odds API fetch put on the shared credit pacing (Dec 6).
 - College spread sign fix, NHL favourite −1.5 pause, NBA weak-stat filter on app slips (Dec 5).
