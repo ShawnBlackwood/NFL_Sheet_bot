@@ -95,8 +95,26 @@ STOP = {"fc", "cf", "sc", "ac", "afc", "al", "club", "saudi", "de", "united", "c
         "calcio", "deportivo", "as", "cs", "vs", "fk", "if", "bk", "and"}
 
 
+# Extra words Polymarket uses for a team that ESPN's name doesn't give (keys are norm_txt'd ESPN names or parts of them).
+# Alias words are kept even when short ("az"). Never add one that another team in the same league could also match.
+ALIASES = {
+    "koln": {"cologne"},
+    "az alkmaar": {"az"},
+    "internazionale": {"inter"},
+    "paris saint germain": {"psg"},
+    "wolverhampton wanderers": {"wolves"},
+    "tottenham hotspur": {"spurs"},
+    "manchester united": {"utd"},
+    "borussia monchengladbach": {"gladbach"},
+    "atletico madrid": {"atleti"},
+    "bayern munchen": {"munich", "bayern"},
+}
+
+
 def tokens(name):
-    return {t for t in norm_txt(name).split() if t not in STOP and len(t) > 2}
+    n = " ".join(norm_txt(name).split())
+    extra = set().union(*(v for k, v in ALIASES.items() if re.search(rf"\b{k}\b", n)))
+    return {t for t in n.split() if t not in STOP and len(t) > 2} | extra
 
 
 def mentions(text, team):

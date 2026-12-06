@@ -21,7 +21,7 @@ Run with: `Work through TODO.md`. Tasks are ordered cheapest first. Do them top 
 
 ## A. Small code tasks (no data needed)
 
-### A1. [ ] Soccer name aliases for Polymarket matching
+### A1. [x] Soccer name aliases for Polymarket matching
 - **Why:** 1. FC Köln and AZ Alkmaar games miss their Polymarket markets, so those games get no market price.
 - **Files:** `tools/lineup/build.py`: `norm_txt` (~line 89), `tokens` (~98), `mentions` (~102), `soccer_sides` (~359).
 - **Steps:**
