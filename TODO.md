@@ -25,7 +25,7 @@ Run with: `Work through TODO.md`. Tasks are ordered cheapest first. Do them top 
 
 ## A. Small code tasks (no data needed)
 
-### A1. [ ] Unit tests for the new pure functions
+### A1. [x] Unit tests for the new pure functions
 - **Why:** the app-line code and the name matching have no tests; a cheap test file catches regressions for free later.
 - **Files:** new `tests/test_core.py` only. Read just the signatures/docstrings of: `core/oddsapi.py` `budget`,
   `name_key`, `no_vig_over`, `american_prob`; `nba_predictor/odds.py` `weak_stats`; `tools/lineup/build.py` `mentions`.
