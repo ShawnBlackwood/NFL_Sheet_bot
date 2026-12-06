@@ -98,10 +98,10 @@ Run with: `Work through TODO.md`. Tasks are ordered cheapest first. Do them top 
 
 ## D. On request only
 
-### D1. [!] NBA defender matchups (stats.nba.com), back-tested
-- [!] run on request.
-- ⛔ BREAKPOINT: stats.nba.com blocks both this cloud container and GitHub Actions (Dec 6 probe: every request timed
-  out; cdn.nba.com 403). Only the user's own computer can download it. Mark `[!]` "needs the user's computer" and stop.
+### D1. [!] NBA defender matchups (stats.nba.com), back-tested: ON HOLD
+- [!] on hold (user, Dec 6). Skip without opening anything.
+- When resumed: stats.nba.com blocks cloud servers and GitHub Actions, so the download runs on the user's computer with
+  `tools/nba_matchups/download.py` (then `--push` to nba-model-memory `matchups/`); the back-test runs after that.
 
 ---
 
