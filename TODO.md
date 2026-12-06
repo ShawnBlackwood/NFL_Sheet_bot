@@ -34,7 +34,7 @@ Run with: `Work through TODO.md`. Tasks are ordered cheapest first. Do them top 
 - ⛔ BREAKPOINT: if an alias makes two different teams in the same league match each other, drop that alias. If the
   inline check still fails after one fix, stop.
 
-### A2. [ ] NBA upset look-ahead: next two slates instead of one
+### A2. [x] NBA upset look-ahead: next two slates instead of one
 - **Why:** upset alerts only look at the next slate, so a game the day after gets no early warning.
 - **Files:** `tools/lineup/build.py`: `upsets()` (~865) and only the line in `build()` (~583) that calls it.
 - **Steps:**

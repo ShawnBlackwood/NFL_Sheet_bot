@@ -902,11 +902,12 @@ def upsets(day, d):
         trust.append(dict(sport=label, helped=helped, graded=int(len(graded)), won=int(graded.dog_won.sum()) if len(graded) else 0,
                           check=f"{mod.get('flagged_upset_pct')}% upsets in the games it would have called vs {mod.get('flagged_pregame_pct')}% expected"
                           if mod.get("flagged_in_check") else ""))
-        today = called[called.date.astype(str) == day.isoformat()]
+        days = {day.isoformat()} | ({(day + timedelta(1)).isoformat()} if key == "NBA" else set())  # NBA: next slate too
+        today = called[called.date.astype(str).isin(days)]
         sl = d[d.sport.str.startswith(key)] if len(d) else d
         for x in today.itertuples():
             r = None
-            if len(sl):
+            if len(sl) and str(x.date) == day.isoformat():  # the slate only covers today
                 hit = sl[sl.id == str(x.game_id)]
                 if not len(hit):
                     names = lambda z: {z.home, z.away, z.hab, z.aab, NHL_ABBR.get(z.hab), NHL_ABBR.get(z.aab),
@@ -915,7 +916,8 @@ def upsets(day, d):
                               {NHL_ABBR.get(str(x.favourite), str(x.favourite)), NHL_ABBR.get(str(x.underdog), str(x.underdog))} <= names(z)
                               for z in sl.itertuples()]]
                 r = hit.iloc[0] if len(hit) else None
-            rows.append(dict(sport=label, t=r.ct.strftime("%-I:%M %p") if r is not None else "", m=r.ct.hour * 60 + r.ct.minute if r is not None else 9999,
+            later = str(x.date) != day.isoformat()
+            rows.append(dict(sport=label, t="Tomorrow" if later else r.ct.strftime("%-I:%M %p") if r is not None else "", m=r.ct.hour * 60 + r.ct.minute if r is not None else 9999,
                              game=f"{r.away} at {r.home}" if r is not None else f"{x.favourite} vs {x.underdog}",
                              dog=str(x.underdog), fav=str(x.favourite), p=round(100 * float(x.p_dog_bot), 1),
                              base=round(100 * float(x.p_dog_base), 1), call=str(x.call),
