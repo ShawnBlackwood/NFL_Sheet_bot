@@ -1,7 +1,7 @@
 {
  "ast": {
   "n_listed": 0,
-  "n": 2720,
+  "n": 2766,
   "raw": 0.0,
   "effect": 0.0
  },
@@ -13,25 +13,25 @@
  },
  "pts": {
   "n_listed": 0,
-  "n": 4325,
+  "n": 4401,
   "raw": 0.0,
   "effect": 0.0
  },
  "reb": {
   "n_listed": 0,
-  "n": 4190,
+  "n": 4268,
   "raw": 0.0,
   "effect": 0.0
  },
  "stl": {
   "n_listed": 0,
-  "n": 983,
+  "n": 985,
   "raw": 0.0,
   "effect": 0.0
  },
  "tpm": {
   "n_listed": 0,
-  "n": 2691,
+  "n": 2702,
   "raw": 0.0,
   "effect": 0.0
  }
