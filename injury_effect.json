@@ -1,8 +1,8 @@
 {
  "ast": {
-  "n_listed": 0,
-  "n": 2904,
-  "raw": 0.0,
+  "n_listed": 4,
+  "n": 2998,
+  "raw": 1.1647,
   "effect": 0.0
  },
  "blk": {
@@ -12,15 +12,15 @@
   "effect": 0.0
  },
  "pts": {
-  "n_listed": 0,
-  "n": 4612,
-  "raw": 0.0,
+  "n_listed": 6,
+  "n": 4742,
+  "raw": 0.0263,
   "effect": 0.0
  },
  "reb": {
-  "n_listed": 0,
-  "n": 4479,
-  "raw": 0.0,
+  "n_listed": 8,
+  "n": 4607,
+  "raw": 0.0004,
   "effect": 0.0
  },
  "stl": {
@@ -31,7 +31,7 @@
  },
  "tpm": {
   "n_listed": 0,
-  "n": 2714,
+  "n": 2715,
   "raw": 0.0,
   "effect": 0.0
  }
