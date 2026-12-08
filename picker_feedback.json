@@ -1,24 +1,24 @@
 {
  "legs": {
   "Fantasy Score|OVER": {
-   "n": 6,
-   "pred": 0.7252,
-   "real": 0.6667,
-   "adj": -0.0041,
+   "n": 7,
+   "pred": 0.7246,
+   "real": 0.5714,
+   "adj": -0.0123,
    "muted": false
   },
   "Fantasy Score|UNDER": {
-   "n": 33,
-   "pred": 0.7336,
-   "real": 0.5455,
-   "adj": -0.055,
+   "n": 36,
+   "pred": 0.7333,
+   "real": 0.5833,
+   "adj": -0.0466,
    "muted": false
   },
   "Pass Attempts|OVER": {
-   "n": 4,
-   "pred": 0.7388,
-   "real": 0.75,
-   "adj": 0.0005,
+   "n": 5,
+   "pred": 0.74,
+   "real": 0.6,
+   "adj": -0.0082,
    "muted": false
   },
   "Pass Attempts|UNDER": {
@@ -29,10 +29,10 @@
    "muted": false
   },
   "Pass Completions|OVER": {
-   "n": 1,
-   "pred": 0.747,
-   "real": 1.0,
-   "adj": 0.0031,
+   "n": 2,
+   "pred": 0.746,
+   "real": 0.5,
+   "adj": -0.006,
    "muted": false
   },
   "Pass Completions|UNDER": {
@@ -64,17 +64,17 @@
    "muted": false
   },
   "Pass Yards|UNDER": {
-   "n": 4,
-   "pred": 0.7382,
-   "real": 0.25,
-   "adj": -0.0232,
+   "n": 5,
+   "pred": 0.7342,
+   "real": 0.4,
+   "adj": -0.0197,
    "muted": false
   },
   "Pass+Rush Yds|OVER": {
-   "n": 1,
-   "pred": 0.735,
+   "n": 2,
+   "pred": 0.716,
    "real": 0.0,
-   "adj": -0.0091,
+   "adj": -0.0175,
    "muted": false
   },
   "Pass+Rush Yds|UNDER": {
@@ -85,17 +85,17 @@
    "muted": false
   },
   "Receiving Yards|OVER": {
-   "n": 2,
-   "pred": 0.6295,
-   "real": 1.0,
-   "adj": 0.009,
+   "n": 3,
+   "pred": 0.6537,
+   "real": 0.6667,
+   "adj": 0.0005,
    "muted": false
   },
   "Receiving Yards|UNDER": {
-   "n": 23,
-   "pred": 0.7381,
-   "real": 0.7826,
-   "adj": 0.0099,
+   "n": 24,
+   "pred": 0.738,
+   "real": 0.7917,
+   "adj": 0.0124,
    "muted": false
   },
   "Receptions|OVER": {
@@ -120,10 +120,10 @@
    "muted": false
   },
   "Rush Attempts|UNDER": {
-   "n": 9,
-   "pred": 0.7383,
-   "real": 0.6667,
-   "adj": -0.0072,
+   "n": 11,
+   "pred": 0.7297,
+   "real": 0.6364,
+   "adj": -0.0113,
    "muted": false
   },
   "Rush Yards|OVER": {
@@ -134,10 +134,10 @@
    "muted": false
   },
   "Rush Yards|UNDER": {
-   "n": 14,
-   "pred": 0.7388,
-   "real": 0.5714,
-   "adj": -0.0249,
+   "n": 15,
+   "pred": 0.734,
+   "real": 0.6,
+   "adj": -0.0212,
    "muted": false
   },
   "Rush+Rec Yds|OVER": {
@@ -148,10 +148,10 @@
    "muted": false
   },
   "Rush+Rec Yds|UNDER": {
-   "n": 36,
-   "pred": 0.7302,
-   "real": 0.7778,
-   "adj": 0.0148,
+   "n": 38,
+   "pred": 0.7301,
+   "real": 0.7895,
+   "adj": 0.0191,
    "muted": false
   },
   "Targets|OVER": {
@@ -162,10 +162,10 @@
    "muted": false
   },
   "Targets|UNDER": {
-   "n": 17,
-   "pred": 0.7351,
-   "real": 0.6471,
-   "adj": -0.0154,
+   "n": 18,
+   "pred": 0.7358,
+   "real": 0.6667,
+   "adj": -0.0127,
    "muted": false
   }
  },
