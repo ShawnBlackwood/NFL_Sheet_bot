@@ -1,6 +1,6 @@
 {
  "games": 7546,
- "schedule_factors": "kept (log loss 0.4752 with them vs 0.4760 without)",
+ "schedule_factors": "kept (log loss 0.4752 with them vs 0.4759 without)",
  "checked_on_season": 2027,
  "check_games": 1722,
  "logloss_pregame": 0.4781,
