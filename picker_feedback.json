@@ -1,101 +1,101 @@
 {
  "legs": {
   "ast|OVER": {
-   "n": 203,
-   "pred": 0.5523,
-   "real": 0.4631,
-   "adj": -0.064,
+   "n": 213,
+   "pred": 0.5524,
+   "real": 0.4601,
+   "adj": -0.0671,
    "muted": true
   },
   "ast|UNDER": {
-   "n": 3433,
-   "pred": 0.7787,
-   "real": 0.7626,
-   "adj": -0.0158,
-   "muted": false
-  },
-  "blk|OVER": {
-   "n": 127,
-   "pred": 0.51,
-   "real": 0.622,
-   "adj": 0.0687,
-   "muted": false
-  },
-  "blk|UNDER": {
-   "n": 3509,
-   "pred": 0.6595,
-   "real": 0.6255,
-   "adj": -0.0332,
-   "muted": false
-  },
-  "goals|OVER": {
-   "n": 24,
-   "pred": 0.5288,
-   "real": 0.375,
-   "adj": -0.0355,
-   "muted": false
-  },
-  "goals|UNDER": {
-   "n": 3612,
-   "pred": 0.8175,
-   "real": 0.845,
-   "adj": 0.0268,
-   "muted": false
-  },
-  "hits|OVER": {
-   "n": 968,
-   "pred": 0.5583,
-   "real": 0.5506,
-   "adj": -0.007,
-   "muted": false
-  },
-  "hits|UNDER": {
-   "n": 2668,
-   "pred": 0.6492,
-   "real": 0.663,
-   "adj": 0.0135,
-   "muted": false
-  },
-  "pts|OVER": {
-   "n": 543,
-   "pred": 0.5609,
-   "real": 0.5359,
-   "adj": -0.0218,
-   "muted": false
-  },
-  "pts|UNDER": {
-   "n": 3093,
-   "pred": 0.7178,
-   "real": 0.7006,
+   "n": 3562,
+   "pred": 0.779,
+   "real": 0.7619,
    "adj": -0.0167,
    "muted": false
   },
+  "blk|OVER": {
+   "n": 132,
+   "pred": 0.5099,
+   "real": 0.6212,
+   "adj": 0.0693,
+   "muted": false
+  },
+  "blk|UNDER": {
+   "n": 3643,
+   "pred": 0.6591,
+   "real": 0.6248,
+   "adj": -0.0336,
+   "muted": false
+  },
+  "goals|OVER": {
+   "n": 25,
+   "pred": 0.5294,
+   "real": 0.36,
+   "adj": -0.0403,
+   "muted": false
+  },
+  "goals|UNDER": {
+   "n": 3750,
+   "pred": 0.8174,
+   "real": 0.8429,
+   "adj": 0.025,
+   "muted": false
+  },
+  "hits|OVER": {
+   "n": 1007,
+   "pred": 0.558,
+   "real": 0.5482,
+   "adj": -0.0091,
+   "muted": false
+  },
+  "hits|UNDER": {
+   "n": 2768,
+   "pred": 0.6496,
+   "real": 0.6618,
+   "adj": 0.012,
+   "muted": false
+  },
+  "pts|OVER": {
+   "n": 562,
+   "pred": 0.5607,
+   "real": 0.5302,
+   "adj": -0.0267,
+   "muted": false
+  },
+  "pts|UNDER": {
+   "n": 3213,
+   "pred": 0.7179,
+   "real": 0.6978,
+   "adj": -0.0196,
+   "muted": false
+  },
   "saves|OVER": {
-   "n": 40,
-   "pred": 0.5247,
-   "real": 0.475,
-   "adj": -0.0166,
+   "n": 44,
+   "pred": 0.5242,
+   "real": 0.5,
+   "adj": -0.0086,
    "muted": false
   },
   "saves|UNDER": {
-   "n": 114,
+   "n": 119,
    "pred": 0.5538,
-   "real": 0.5175,
-   "adj": -0.0213,
+   "real": 0.5294,
+   "adj": -0.0146,
    "muted": false
   },
   "sog|OVER": {
-   "n": 1157,
-   "pred": 0.5643,
-   "real": 0.5212,
-   "adj": -0.0404,
+   "n": 1198,
+   "pred": 0.5647,
+   "real": 0.5234,
+   "adj": -0.0387,
    "muted": false
   },
   "sog|UNDER": {
-   "n": 2479,
-   "pred": 0.6244,
-   "real": 0.62,
-   "adj": -0.0043,
+   "n": 2577,
+   "pred": 0.6242,
+   "real": 0.6185,
+   "adj": -0.0054,
    "muted": false
   }
  },
