@@ -1,38 +1,38 @@
 {
  "ast": {
-  "n_listed": 13,
-  "n": 3852,
-  "raw": 0.184,
+  "n_listed": 18,
+  "n": 3895,
+  "raw": 0.0366,
   "effect": 0.0
  },
  "blk": {
-  "n_listed": 0,
-  "n": 317,
-  "raw": 0.0,
+  "n_listed": 1,
+  "n": 318,
+  "raw": -1.0,
   "effect": 0.0
  },
  "pts": {
-  "n_listed": 15,
-  "n": 5962,
-  "raw": 0.0001,
-  "effect": 0.0
+  "n_listed": 27,
+  "n": 6030,
+  "raw": -0.0601,
+  "effect": -0.0242
  },
  "reb": {
-  "n_listed": 19,
-  "n": 5856,
-  "raw": -0.0626,
-  "effect": 0.0
+  "n_listed": 31,
+  "n": 5925,
+  "raw": 0.0025,
+  "effect": 0.0011
  },
  "stl": {
-  "n_listed": 1,
-  "n": 990,
-  "raw": -0.1826,
+  "n_listed": 2,
+  "n": 992,
+  "raw": -0.2641,
   "effect": 0.0
  },
  "tpm": {
-  "n_listed": 1,
-  "n": 2731,
-  "raw": 0.4547,
+  "n_listed": 2,
+  "n": 2733,
+  "raw": 0.1388,
   "effect": 0.0
  }
 }
