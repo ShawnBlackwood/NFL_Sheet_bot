@@ -1,22 +1,23 @@
 {
- "games": 1339,
- "schedule_factors": "kept (log loss 0.6033 with them vs 0.6033 without)",
+ "games": 1342,
+ "schedule_factors": "kept (log loss 0.6036 with them vs 0.6036 without)",
  "checked_on_season": 2027,
- "check_games": 361,
- "logloss_pregame": 0.6034,
- "logloss_with_factors": 0.6033,
+ "check_games": 364,
+ "logloss_pregame": 0.6033,
+ "logloss_with_factors": 0.6036,
  "upsets_in_check_pct": 34.1,
  "watch_min": 0.38,
- "flagged_in_check": 89,
- "flagged_upset_pct": 49.4,
- "flagged_pregame_pct": 39.9,
- "pregame_dog_38_upset_pct": 44.7,
+ "flagged_in_check": 91,
+ "flagged_upset_pct": 49.5,
+ "flagged_pregame_pct": 40.0,
+ "pregame_dog_38_upset_pct": 44.8,
  "weights": {
-  "pre-game number": 1.087,
-  "grit": 0.041,
-  "sos_form": 0.049,
+  "pre-game number": 1.084,
+  "grit": 0.039,
+  "sos_form": 0.047,
+  "steps_up": -0.01,
   "plays_down": 0.044,
-  "missing_pts": -0.087,
-  "threes": -0.02
+  "missing_pts": -0.085,
+  "threes": -0.021
  }
 }

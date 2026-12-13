@@ -1,17 +1,17 @@
 {
  "legs": {
   "ast|OVER": {
-   "n": 1355,
-   "pred": 0.7259,
-   "real": 0.7904,
-   "adj": 0.0609,
+   "n": 1358,
+   "pred": 0.726,
+   "real": 0.7909,
+   "adj": 0.0613,
    "muted": false
   },
   "ast|UNDER": {
-   "n": 2663,
+   "n": 2666,
    "pred": 0.821,
-   "real": 0.7792,
-   "adj": -0.0406,
+   "real": 0.7794,
+   "adj": -0.0403,
    "muted": false
   },
   "blk|OVER": {
@@ -29,17 +29,17 @@
    "muted": false
   },
   "pts|OVER": {
-   "n": 2137,
-   "pred": 0.7331,
-   "real": 0.7534,
-   "adj": 0.0196,
+   "n": 2142,
+   "pred": 0.7327,
+   "real": 0.7535,
+   "adj": 0.02,
    "muted": false
   },
   "pts|UNDER": {
-   "n": 4114,
-   "pred": 0.7908,
-   "real": 0.788,
-   "adj": -0.0027,
+   "n": 4123,
+   "pred": 0.7904,
+   "real": 0.7875,
+   "adj": -0.0028,
    "muted": false
   },
   "reb|OVER": {
@@ -50,10 +50,10 @@
    "muted": false
   },
   "reb|UNDER": {
-   "n": 3795,
-   "pred": 0.82,
-   "real": 0.7771,
-   "adj": -0.042,
+   "n": 3797,
+   "pred": 0.8199,
+   "real": 0.7769,
+   "adj": -0.0421,
    "muted": false
   },
   "stl|OVER": {
@@ -78,19 +78,19 @@
    "muted": false
   },
   "tpm|UNDER": {
-   "n": 1959,
-   "pred": 0.8064,
-   "real": 0.8178,
-   "adj": 0.0109,
+   "n": 1961,
+   "pred": 0.8062,
+   "real": 0.8174,
+   "adj": 0.0108,
    "muted": false
   }
  },
  "tiers": {
   "Green": {
-   "n": 31,
-   "pred": 0.5422,
-   "real": 0.2903,
-   "scale": 0.764
+   "n": 33,
+   "pred": 0.5381,
+   "real": 0.303,
+   "scale": 0.771
   },
   "Red": {
    "n": 1,
