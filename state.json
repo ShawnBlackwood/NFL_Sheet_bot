@@ -496,7 +496,7 @@
       "shift_eff": -0.003573356711788356,
       "spread_eff": 1.0036087999451615,
       "validation_weeks": 8,
-      "validation_gain": -0.0007978432606855493,
+      "validation_gain": -0.0007978432606855477,
       "active": false
     },
     "QB|Pass Yards": {
@@ -549,7 +549,7 @@
       "shift_eff": -0.027137663024585475,
       "spread_eff": 0.9727267446869354,
       "validation_weeks": 8,
-      "validation_gain": -0.000266259341523986,
+      "validation_gain": -0.0002662593415239861,
       "active": false
     },
     "RB|Receiving Yards": {
@@ -593,7 +593,7 @@
       "shift_eff": -0.003008466125049182,
       "spread_eff": 0.9953038022613038,
       "validation_weeks": 8,
-      "validation_gain": -0.0018269357860348692,
+      "validation_gain": -0.001826935786034869,
       "active": false
     },
     "RB|Rush+Rec TDs": {
@@ -613,7 +613,7 @@
       "shift_eff": -0.0013707414540247982,
       "spread_eff": 0.9974063111697674,
       "validation_weeks": 8,
-      "validation_gain": -0.0009825895800229406,
+      "validation_gain": -0.0009825895800229403,
       "active": false
     },
     "WR/TE|Fantasy Score": {
@@ -624,7 +624,7 @@
       "shift_eff": 0.03812570049359931,
       "spread_eff": 0.9933641180055244,
       "validation_weeks": 8,
-      "validation_gain": -0.0015337556666851532,
+      "validation_gain": -0.0015337556666851534,
       "active": false
     },
     "WR/TE|Receiving Yards": {
@@ -646,7 +646,7 @@
       "shift_eff": 0.04528135381161418,
       "spread_eff": 0.9832633898910136,
       "validation_weeks": 8,
-      "validation_gain": -0.0016915920616005578,
+      "validation_gain": -0.001691592061600558,
       "active": false
     },
     "WR/TE|Rush+Rec TDs": {
@@ -666,7 +666,7 @@
       "shift_eff": 0.03272376222052549,
       "spread_eff": 1.0009138319436215,
       "validation_weeks": 8,
-      "validation_gain": -0.0009270838295192427,
+      "validation_gain": -0.0009270838295192429,
       "active": false
     },
     "WR/TE|Targets": {
