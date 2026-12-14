@@ -1,68 +1,68 @@
 {
  "QB|Fantasy Score": {
   "n_listed": 9,
-  "n": 433,
-  "raw": -0.3114,
+  "n": 458,
+  "raw": -0.3153,
   "effect": 0.0
  },
  "QB|Interceptions": {
   "n_listed": 9,
-  "n": 391,
-  "raw": -0.4566,
+  "n": 416,
+  "raw": -0.4506,
   "effect": 0.0
  },
  "QB|Pass Attempts": {
   "n_listed": 10,
-  "n": 434,
-  "raw": -0.1743,
+  "n": 459,
+  "raw": -0.1767,
   "effect": 0.0
  },
  "QB|Pass Completions": {
   "n_listed": 10,
-  "n": 432,
-  "raw": -0.1039,
+  "n": 457,
+  "raw": -0.1075,
   "effect": 0.0
  },
  "QB|Pass Yards": {
   "n_listed": 10,
-  "n": 434,
-  "raw": -0.1493,
+  "n": 459,
+  "raw": -0.1518,
   "effect": 0.0
  },
  "QB|Pass+Rush Yds": {
   "n_listed": 10,
-  "n": 434,
-  "raw": -0.1559,
+  "n": 459,
+  "raw": -0.16,
   "effect": 0.0
  },
  "QB|Rush Yards": {
   "n_listed": 10,
-  "n": 429,
-  "raw": -0.3118,
+  "n": 453,
+  "raw": -0.319,
   "effect": 0.0
  },
  "RB|Fantasy Score": {
-  "n_listed": 62,
-  "n": 1118,
-  "raw": -0.1168,
-  "effect": -0.071
+  "n_listed": 63,
+  "n": 1190,
+  "raw": -0.129,
+  "effect": -0.0789
  },
  "RB|Rush Attempts": {
-  "n_listed": 59,
-  "n": 1082,
-  "raw": -0.0723,
-  "effect": -0.0431
+  "n_listed": 60,
+  "n": 1147,
+  "raw": -0.0671,
+  "effect": -0.0402
  },
  "RB|Rush Yards": {
-  "n_listed": 60,
-  "n": 1109,
-  "raw": -0.1137,
-  "effect": -0.0682
+  "n_listed": 61,
+  "n": 1178,
+  "raw": -0.105,
+  "effect": -0.0634
  },
  "RB|Rush+Rec Yds": {
-  "n_listed": 61,
-  "n": 1112,
-  "raw": -0.1483,
-  "effect": -0.0896
+  "n_listed": 62,
+  "n": 1184,
+  "raw": -0.1536,
+  "effect": -0.0933
  }
 }
