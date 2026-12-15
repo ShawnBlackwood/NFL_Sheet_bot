@@ -8,10 +8,10 @@
    "muted": false
   },
   "Fantasy Score|UNDER": {
-   "n": 43,
-   "pred": 0.7348,
-   "real": 0.5814,
-   "adj": -0.0536,
+   "n": 45,
+   "pred": 0.7319,
+   "real": 0.5778,
+   "adj": -0.0555,
    "muted": false
   },
   "Pass Attempts|OVER": {
@@ -57,10 +57,10 @@
    "muted": false
   },
   "Pass Yards|OVER": {
-   "n": 5,
-   "pred": 0.7502,
-   "real": 1.0,
-   "adj": 0.0147,
+   "n": 6,
+   "pred": 0.7415,
+   "real": 0.8333,
+   "adj": 0.0064,
    "muted": false
   },
   "Pass Yards|UNDER": {
@@ -92,10 +92,10 @@
    "muted": false
   },
   "Receiving Yards|UNDER": {
-   "n": 28,
-   "pred": 0.7395,
-   "real": 0.75,
-   "adj": 0.0027,
+   "n": 30,
+   "pred": 0.7363,
+   "real": 0.7333,
+   "adj": -0.0008,
    "muted": false
   },
   "Receptions|OVER": {
@@ -106,10 +106,10 @@
    "muted": false
   },
   "Receptions|UNDER": {
-   "n": 58,
-   "pred": 0.7396,
-   "real": 0.7241,
-   "adj": -0.0065,
+   "n": 59,
+   "pred": 0.7394,
+   "real": 0.7288,
+   "adj": -0.0045,
    "muted": false
   },
   "Rush Attempts|OVER": {
@@ -127,17 +127,17 @@
    "muted": false
   },
   "Rush Yards|OVER": {
-   "n": 13,
-   "pred": 0.7424,
-   "real": 0.7692,
-   "adj": 0.0038,
+   "n": 14,
+   "pred": 0.7356,
+   "real": 0.7857,
+   "adj": 0.0075,
    "muted": false
   },
   "Rush Yards|UNDER": {
-   "n": 17,
-   "pred": 0.7349,
-   "real": 0.5882,
-   "adj": -0.0257,
+   "n": 18,
+   "pred": 0.732,
+   "real": 0.6111,
+   "adj": -0.0222,
    "muted": false
   },
   "Rush+Rec Yds|OVER": {
@@ -148,10 +148,10 @@
    "muted": false
   },
   "Rush+Rec Yds|UNDER": {
-   "n": 47,
-   "pred": 0.7324,
-   "real": 0.7872,
-   "adj": 0.0203,
+   "n": 49,
+   "pred": 0.7293,
+   "real": 0.7551,
+   "adj": 0.0098,
    "muted": false
   },
   "Targets|OVER": {
@@ -162,10 +162,10 @@
    "muted": false
   },
   "Targets|UNDER": {
-   "n": 26,
-   "pred": 0.7375,
-   "real": 0.6923,
-   "adj": -0.0111,
+   "n": 27,
+   "pred": 0.735,
+   "real": 0.7037,
+   "adj": -0.0079,
    "muted": false
   }
  },
@@ -176,11 +176,17 @@
    "real": 0.6923,
    "scale": 1.087
   },
+  "Red": {
+   "n": 1,
+   "pred": 0.0525,
+   "real": 0.0,
+   "scale": 0.968
+  },
   "Yellow": {
-   "n": 5,
-   "pred": 0.3752,
-   "real": 0.6,
-   "scale": 1.086
+   "n": 6,
+   "pred": 0.3607,
+   "real": 0.5,
+   "scale": 1.064
   }
  }
 }
