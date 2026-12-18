@@ -8,10 +8,10 @@
    "muted": false
   },
   "Fantasy Score|UNDER": {
-   "n": 45,
-   "pred": 0.7319,
-   "real": 0.5778,
-   "adj": -0.0555,
+   "n": 47,
+   "pred": 0.7324,
+   "real": 0.5957,
+   "adj": -0.0506,
    "muted": false
   },
   "Pass Attempts|OVER": {
@@ -148,10 +148,10 @@
    "muted": false
   },
   "Rush+Rec Yds|UNDER": {
-   "n": 49,
-   "pred": 0.7293,
-   "real": 0.7551,
-   "adj": 0.0098,
+   "n": 50,
+   "pred": 0.7295,
+   "real": 0.76,
+   "adj": 0.0117,
    "muted": false
   },
   "Targets|OVER": {
