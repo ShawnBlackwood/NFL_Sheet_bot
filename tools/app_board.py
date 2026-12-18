@@ -41,6 +41,14 @@ def num(x, nd=1):
     return None if x is None or pd.isna(x) else round(float(x), nd)
 
 
+def txt(*values):
+    """The first value that is not blank or missing, as text ('' when none is)."""
+    for v in values:
+        if v is not None and not (isinstance(v, float) and pd.isna(v)) and str(v).strip() not in ("", "nan"):
+            return str(v)
+    return ""
+
+
 def cell(r):
     return f"{r.Lean[0]} {float(r.Line):g} · {float(r['Chance %']):.0f}%"
 
@@ -81,9 +89,9 @@ for sport, bot in (("NBA", "nba"), ("NFL", "nfl")):
             "edge": num(b["Chance %"] - BREAK_EVEN), "verdict": b.Verdict if len(played) else "ParlayPlay only",
             "projection": num(b.Projection), "gap": num((b.Projection - b.Line) * (1 if b.Lean == "Over" else -1)),
             **lines, "lines_differ": "Yes" if diff else "No", "parlayplay_better": "Yes" if cmp_better else "No",
-            "last_avg": num(b.get(last_avg)), "last_hit": str(b.get(last_hit, "") or ""),
-            "vs_opp_avg": num(b.get("Vs opp avg")), "matchup": str(b.get(matchup, "") or "") if pd.notna(b.get(matchup)) else "",
-            "injury": str(b.get("Injury", b.get("Injury factor", "")) or "") if pd.notna(b.get("Injury", b.get("Injury factor"))) else "",
+            "last_avg": num(b.get(last_avg)), "last_hit": txt(b.get(last_hit)),
+            "vs_opp_avg": num(b.get("Vs opp avg")), "matchup": txt(b.get(matchup)),
+            "injury": txt(b.get("Injury"), b.get("Injury factor")),
         })
 lines = pd.DataFrame(rows)
 if len(lines):
@@ -94,7 +102,7 @@ for sport, bot in (("NBA", "nba"), ("NFL", "nfl"), ("NHL", "nhl")):
     b = mem(bot, "book_prop_log.csv.gz")
     if not len(b):
         continue
-    b = b[b.result.isin(["OVER", "UNDER"])].copy()
+    b = b[b.result.isin(["OVER", "UNDER"]) & pd.to_numeric(b.p_over, errors="coerce").notna()].copy()  # no chance logged: no pick to grade
     if not len(b):
         continue
     b["right"] = (b.p_over.astype(float) > 0.5) == (b.result == "OVER")

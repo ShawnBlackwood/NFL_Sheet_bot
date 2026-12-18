@@ -173,9 +173,9 @@ def grade(pk, home, away, hs, as_):
     return out
 
 
-def predict_games(games, results, asof, fits=None):
-    """Price every game in `games` with models fitted on `results` before `asof`."""
-    fits = {} if fits is None else fits
+def predict_games(games, results, asof):
+    """Price every game in `games` with models fitted on `results` before `asof` (one fit per league, for this `asof` only)."""
+    fits = {}
     sp, team_sp = starters(results, asof)
     out = []
     for r in games.itertuples():

@@ -93,7 +93,7 @@ def walk(f, backtest_from=None, refit_every=40):
     f = f[f.status.isin(["STATUS_FINAL"])].sort_values(["date", "card_order"], ascending=[True, False])
     st = State()
     X, Y, rows = [], [], []
-    clf, class_rate = None, {}
+    clf, class_rate, surv = None, {}, {}
     cut = pd.Timestamp(backtest_from, tz="UTC") if backtest_from else None
     since = 0
     hist = []
@@ -102,12 +102,13 @@ def walk(f, backtest_from=None, refit_every=40):
             h = pd.DataFrame(hist)
             class_rate = h.groupby("wc").distance.mean().to_dict()
             clf = LogisticRegression(C=1.0).fit(np.array(X), np.array(Y))
+            surv = finish_survival(h)
             since = 0
         feats = st.features(r.f1, r.f2, r.wc, r.rounds_sched, class_rate)
         if cut is not None and r.date >= cut and r.winner in (1, 2) and not np.isnan(r.distance) and clf is not None:
             p1 = st.p1(r.f1, r.f2)
             pdist = float(clf.predict_proba([feats])[0, 1])
-            pr = price(p1, pdist, r.rounds_sched, finish_survival(pd.DataFrame(hist)))
+            pr = price(p1, pdist, r.rounds_sched, surv)
             rows.append({"id": r.id, "date": r.date, "league": r.league, "wc": r.wc, "f1": r.f1, "f2": r.f2,
                          "rounds_sched": r.rounds_sched, "p1": p1, "p_dist": pdist, "y": int(r.winner == 1), "distance": r.distance,
                          "length": r.length, **{f"over_{L}": v for L, v in pr["over"].items()},

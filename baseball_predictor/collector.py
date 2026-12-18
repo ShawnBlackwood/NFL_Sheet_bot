@@ -33,7 +33,9 @@ _team_league = {}
 def team_league(sport, season):
     key = (sport, season)
     if key not in _team_league:
-        j = get(f"{API}/teams", {"sportId": sport, "season": season}) or {}
+        j = get(f"{API}/teams", {"sportId": sport, "season": season})
+        if not j:
+            return {}  # failed lookup: not cached, so the next game of this season tries again
         _team_league[key] = {t["id"]: (t.get("league") or {}).get("id") for t in j.get("teams", [])}
     return _team_league[key]
 
@@ -116,7 +118,7 @@ def collect():
         done = new.id.isin(keep.index[pd.to_numeric(keep.box, errors="coerce") == 1])
         for c in keep.columns:
             new.loc[done, c] = new.loc[done, "id"].map(keep[c]).values
-    allm = pd.concat([old[~old.id.isin(new.id)], new]).drop_duplicates("id", keep="last")
+    allm = pd.concat([old[~old.id.isin(new.id)], new]).drop_duplicates("id", keep="last").reset_index(drop=True)
     need = allm[(allm.state == "Final") & (pd.to_numeric(allm.box, errors="coerce") != 1)].id.tolist()
     with cf.ThreadPoolExecutor(16) as ex:
         for pk, b in zip(need, ex.map(box, need)):

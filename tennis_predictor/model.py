@@ -281,7 +281,7 @@ def run_history(m, surface_of, backtest_from=None, games_sample_days=120):
         rr = pd.Series(r._asdict())
         surf = surface_of(r.tournament)
         p3 = R.chance(r.p1, r.p2, surf)
-        when = pd.Timestamp(r.date)
+        when = pd.to_datetime(r.date, utc=True)
         bo = best_of(rr)
         tilt = R.totals_tilt(r.p1, r.p2, bo)
         need_games = games_cut is not None and when >= games_cut

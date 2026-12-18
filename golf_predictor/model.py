@@ -86,14 +86,16 @@ def backtest(rounds, events, start, sims=4000):
         board, totals = simulate(field, sk, sims=sims, seed=int(str(e.event_id)[-6:]) if str(e.event_id)[-6:].isdigit() else 1)
         act = r.groupby("player").agg(strokes=("strokes", "sum"), n=("round", "nunique"))
         act["made"] = act.n >= 3
-        fin = act[act.made].strokes.rank(method="min")
+        fin = act[act.n == act.n.max()].strokes.rank(method="min")   # a mid-event withdrawal gets no place
         board["made"] = board.player.map(act.made).fillna(False)
         board["place"] = board.player.map(fin)
         board["event"], board["tour"], board["start"] = e.event, e.tour, e.start
         rows.append(board)
         for m in h2h(field, totals, matchup_pairs(board)):
             pa, pb = fin.get(m["a"]), fin.get(m["b"])
-            ma, mb = bool(act.made.get(m["a"], False)), bool(act.made.get(m["b"], False))
+            # a withdrawal after the cut has no place and loses the matchup, like a missed cut
+            ma = bool(act.made.get(m["a"], False)) and pa is not None
+            mb = bool(act.made.get(m["b"], False)) and pb is not None
             if ma and mb:
                 res = None if pa == pb else float(pa < pb)
             elif ma != mb:

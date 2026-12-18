@@ -69,11 +69,11 @@ def update_log(boards, rounds, events, now):
         for ev_id in set(log.event_id) & set(fin):
             r = rounds[rounds.event_id.astype(str) == ev_id]
             act = r.groupby("player").agg(strokes=("strokes", "sum"), n=("round", "nunique"))
-            act = act[act.n >= 3]
-            place = act.strokes.rank(method="min")
+            rounds_played = int(act.n.max())
+            place = act[act.n == rounds_played].strokes.rank(method="min")   # a mid-event withdrawal gets no place
             i = log.event_id == ev_id
             log.loc[i, "place"] = log.loc[i, "player"].map(place)
-            log.loc[i, "made"] = log.loc[i, "player"].isin(act.index).astype(int)
+            log.loc[i, "made"] = log.loc[i, "player"].isin(act.index[act.n >= 3]).astype(int)
         log.to_csv(LOG, index=False, compression="gzip")
     return log
 
@@ -81,7 +81,7 @@ def update_log(boards, rounds, events, now):
 def accuracy(b, sample):
     if not len(b) or "place" not in b:
         return []
-    b = b[b.made.notna()] if "made" in b else b
+    b = b[b.made.notna()] if "made" in b else b   # missed cuts (no place) stay in: they count as not finishing top N
     rows = []
     for k, (label, lim) in MARKETS.items():
         y = (b.place <= lim).astype(float)
@@ -117,7 +117,7 @@ def main():
     tabs["Matchups"] = pd.concat(mtabs, ignore_index=True) if mtabs else pd.DataFrame({"Note": ["No upcoming field yet."]})
     log = update_log(boards, rounds, events, now)
     bt, bm = model.backtest(rounds, events, BACKTEST_START, sims=3000)
-    acc = accuracy(log[log.place.notna()] if len(log) and "place" in log else pd.DataFrame(), "Live") + \
+    acc = accuracy(log[log.made.notna()] if len(log) and "made" in log else pd.DataFrame(), "Live") + \
         accuracy(bt, f"Back-test since {BACKTEST_START}")
     if len(bm):
         bm["right"] = np.where(bm.p_a >= 0.5, bm.a_won, 1 - bm.a_won)

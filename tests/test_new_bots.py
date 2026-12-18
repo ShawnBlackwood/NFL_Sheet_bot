@@ -82,3 +82,28 @@ def test_mma_elo_and_pricing():
     pr = mma.price(0.6, 0.5, 3, surv)
     assert pr["over"][1.5] == pytest.approx(0.5 + 0.5 * 0.3)
     assert pr["f1_dec"] + pr["f1_finish"] + pr["f2_dec"] + pr["f2_finish"] == pytest.approx(1.0)
+
+
+def test_golf_withdrawal_gets_no_place():
+    rows = []
+    for rd in range(1, 5):
+        for k in range(70):
+            if k == 0 and rd == 4:
+                continue  # player F0 withdrew before round 4 with three low rounds
+            rows.append({"event_id": "9", "start": "2026-05-01T00:00Z", "player": f"F{k}", "round": rd,
+                         "strokes": 60.0 if k == 0 else 70.0 + (k % 7)})
+    hist = [{"event_id": "1", "start": "2026-01-01T00:00Z", "player": f"F{k}", "round": 1, "strokes": 70.0} for k in range(70)]
+    r = pd.DataFrame(rows + hist)
+    ev = pd.DataFrame([{"event_id": "9", "tour": "pga", "event": "Test Open", "start": "2026-05-01T00:00Z", "state": "post"}])
+    b, _ = golf.backtest(r, ev, "2026-04-01", sims=200)
+    wd = b[b.player == "F0"].iloc[0]
+    assert pd.isna(wd.place) and bool(wd.made)
+
+
+def test_baseball_failed_team_lookup_not_cached(monkeypatch):
+    calls = []
+    monkeypatch.setattr(bb_col, "get", lambda url, params=None: calls.append(1) or None)
+    bb_col._team_league.clear()
+    assert bb_col.team_league(17, 2099) == {}
+    assert bb_col.team_league(17, 2099) == {}
+    assert len(calls) == 2

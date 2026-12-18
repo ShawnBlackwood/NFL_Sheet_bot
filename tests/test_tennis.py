@@ -17,6 +17,7 @@ finally:
         sys.modules.pop(k, None)
     sys.modules.update(_saved)
 
+import pandas as pd  # noqa: E402
 import pytest  # noqa: E402
 
 
@@ -63,3 +64,12 @@ def test_surface_names():
     assert collector.surface("Roland Garros") == "Clay"
     assert collector.surface("Libéma Open") == "Grass"
     assert collector.surface("Australian Open") == "Hard"
+
+
+def test_history_accepts_naive_dates():
+    m = pd.DataFrame([{"id": str(i), "tour": "ATP", "tournament": "Australian Open", "major": False, "round": "Round 1",
+                       "date": f"2025-0{1 + i % 6}-1{i % 9} 10:00", "state": "post", "status": "STATUS_FINAL",
+                       "p1": f"P{i % 5}", "p2": f"P{(i + 1) % 5}", "winner": 1, "g1": 12, "g2": 8, "s1": 2, "s2": 0}
+                      for i in range(12)])
+    R, bt = model.run_history(m, collector.surface, "2025-03-01", games_sample_days=60)
+    assert len(bt) > 0
