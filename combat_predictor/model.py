@@ -29,7 +29,8 @@ def prep(f):
     f["end_clock"] = pd.to_numeric(f.end_clock, errors="coerce")
     f["wc"] = f.weight_class.str.replace("Catchweight", "Catch Weight").fillna("")
     fin = f.status == "STATUS_FINAL"
-    f["distance"] = np.where(fin & f.end_round.notna(),
+    known = f.end_round.notna() & (f.end_clock.notna() | (f.end_round < f.rounds_sched))  # last round, no clock: unknown
+    f["distance"] = np.where(fin & known,
                              ((f.end_round >= f.rounds_sched) & (f.end_clock >= ROUND_SECONDS - 1)).astype(float), np.nan)
     f["length"] = (f.end_round - 1) + f.end_clock / ROUND_SECONDS   # rounds fought
     return f

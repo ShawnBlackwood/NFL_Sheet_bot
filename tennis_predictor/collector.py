@@ -2,6 +2,7 @@
 refetches the last 14 days (late results) and the next HORIZON_DAYS."""
 import concurrent.futures as cf
 import datetime as dt
+import re
 import time
 import unicodedata
 
@@ -29,11 +30,19 @@ GRASS = ["wimbledon", "queen's", "queens club", "cinch", "halle", "terra wortman
          "newport", "hall of fame", "infosys hall", "rothesay"]
 
 
+def _words(keys):
+    # each key must start a word, so "halle" does not match inside "challenger" (stems such as "kitzb" still match)
+    return re.compile(r"\b(?:" + "|".join(re.escape(k) for k in keys) + ")")
+
+
+_GRASS, _CLAY = _words(GRASS), _words(CLAY)
+
+
 def surface(tournament: str) -> str:
     t = unicodedata.normalize("NFKD", str(tournament)).encode("ascii", "ignore").decode().lower()
-    if any(k in t for k in GRASS):
+    if _GRASS.search(t):
         return "Grass"
-    if any(k in t for k in CLAY):
+    if _CLAY.search(t):
         return "Clay"
     return "Hard"
 

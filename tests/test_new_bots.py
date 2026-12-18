@@ -143,14 +143,14 @@ def test_baseball_team_total_prefix_names():
 def test_baseball_bad_box_and_404(monkeypatch):
     real_get = bb_col.get
     monkeypatch.setattr(bb_col, "get", lambda *a, **k: {"teams": {"home": {"pitchers": [1]}}})
-    assert bb_col.box(1) is None                             # malformed: skipped, no exception
+    assert bb_col.box(1) is False                            # malformed: skipped, no exception
 
     class R:
         status_code = 404
     calls = []
     monkeypatch.setattr(bb_col.requests, "get", lambda *a, **k: calls.append(1) or R())
     monkeypatch.setattr(bb_col.time, "sleep", lambda s: pytest.fail("no sleep on a 404"))
-    assert real_get("x") is None and len(calls) == 1
+    assert real_get("x") == {} and len(calls) == 1
 
 
 def test_mma_four_round_fights_use_their_own_curve():
@@ -166,4 +166,33 @@ def test_mma_four_round_fights_use_their_own_curve():
 def test_baseball_box_needs_pitching_line_and_gives_up(monkeypatch):
     side = {"pitchers": [1], "players": {"ID1": {"person": {"fullName": "A"}, "stats": {"pitching": {}}}}}
     monkeypatch.setattr(bb_col, "get", lambda *a, **k: {"teams": {"home": side, "away": side}})
+    assert bb_col.box(1) is False
+
+
+def test_baseball_transient_box_failure_not_counted(monkeypatch):
+    monkeypatch.setattr(bb_col, "get", lambda *a, **k: None)          # network failure
     assert bb_col.box(1) is None
+    monkeypatch.setattr(bb_col, "get", lambda *a, **k: {"teams": {}})  # came back unusable
+    assert bb_col.box(1) is False
+
+
+def test_baseball_lookup_success_clears_failure(monkeypatch):
+    bb_col._team_league.clear()
+    bb_col._failed_lookups.clear()
+    replies = iter([None, {"teams": [{"id": 1, "league": {"id": 131}}]}])
+    monkeypatch.setattr(bb_col, "get", lambda *a, **k: next(replies))
+    assert bb_col.team_league(17, 2099) == {}
+    assert bb_col.team_league(17, 2099) == {1: 131}
+    assert not bb_col._failed_lookups
+
+
+def test_mma_missing_clock_in_last_round_is_unknown():
+    f = pd.DataFrame({"date": ["2025-01-01"] * 2, "winner": [1, 1], "rounds_sched": [3, 3], "end_round": [3, 1],
+                      "end_clock": [np.nan, np.nan], "weight_class": ["Lightweight"] * 2, "status": ["STATUS_FINAL"] * 2})
+    d = mma.prep(f).distance
+    assert np.isnan(d.iloc[0]) and d.iloc[1] == 0.0
+
+
+def test_tennis_challenger_is_not_grass():
+    ten = load("tennis_predictor")[1]
+    assert ten.surface("ATP Challenger Lima") == "Hard" and ten.surface("Terra Wortmann Open Halle") == "Grass"

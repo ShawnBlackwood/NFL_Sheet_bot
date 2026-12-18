@@ -69,6 +69,8 @@ def update_log(boards, rounds, events, now):
         for ev_id in set(log.event_id) & set(fin):
             r = rounds[rounds.event_id.astype(str) == ev_id]
             act = r.groupby("player").agg(strokes=("strokes", "sum"), n=("round", "nunique"))
+            if not len(act):
+                continue  # no rounds on file yet: grade on a later run
             rounds_played = int(act.n.max())
             place = act[act.n == rounds_played].strokes.rank(method="min")   # a mid-event withdrawal gets no place
             i = log.event_id == ev_id

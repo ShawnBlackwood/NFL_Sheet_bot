@@ -4,8 +4,8 @@ opponent's expected runs: his runs allowed per inning against his own team's sta
 SP_PRIOR_IP innings, applied to the SP_SHARE of the game a starter covers.
 
 Runs are more spread out than a Poisson count, so each side's runs follow a negative binomial with a dispersion fitted per league.
-A regulation tie goes to extra innings: the stronger side is a little more likely to win it, nearly always by one run, adding 1-3
-runs to the total. From the joint score grid come the moneyline, run line, total and team-total chances."""
+A regulation tie goes to extra innings: the stronger side is a little more likely to win it, nearly always by one run: the loser adds 0-2
+runs and the winner one more, so the total rises by 1, 3 or 5. From the joint score grid come the moneyline, run line, total and team-total chances."""
 import numpy as np
 import pandas as pd
 from scipy.stats import nbinom

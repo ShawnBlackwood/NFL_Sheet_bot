@@ -21,7 +21,7 @@ def get(url, params=None, tries=4):
         try:
             r = requests.get(url, params=params, timeout=30)
             if 400 <= r.status_code < 500 and r.status_code != 429:
-                return None  # permanent (404 and the like): retrying will not help
+                return {}  # permanent (404 and the like): retrying will not help; {} tells it apart from a network failure
             r.raise_for_status()
             return r.json()
         except Exception:
@@ -42,6 +42,7 @@ def team_league(sport, season):
         if not j:
             _failed_lookups.add(key)
             return {}  # failed lookup: not cached, so the next game of this season tries again
+        _failed_lookups.discard(key)
         _team_league[key] = {t["id"]: (t.get("league") or {}).get("id") for t in j.get("teams", [])}
     return _team_league[key]
 
@@ -85,10 +86,15 @@ def months(start, end):
 
 
 def box(pk):
+    """The starters' lines; None when the request failed (network: not counted as a try), False when the box score came back
+    unusable (counted, given up after BOX_TRIES runs)."""
+    j = get(f"{API}/game/{pk}/boxscore")
+    if j is None:
+        return None
     try:
-        return _box(get(f"{API}/game/{pk}/boxscore"))
+        return _box(j) or False
     except (KeyError, TypeError, AttributeError, IndexError):
-        return None  # malformed box score: skipped, tried again next run
+        return False
 
 
 def _box(j):
@@ -148,7 +154,7 @@ def collect():
                 for k, v in b.items():
                     allm.loc[i, k] = v
                 allm.loc[i, "box"] = 1
-            else:
+            elif b is False:
                 allm.loc[i, "box"] = bx[i].values - 1
     allm = allm.sort_values(["date", "id"])
     allm.to_csv(FILE, index=False)

@@ -69,6 +69,9 @@ for sport, bot in (("NBA", "nba"), ("NFL", "nfl")):
     a = a[a._t > now - pd.Timedelta(hours=3)]  # today's and upcoming games (a game just started stays a few hours)
     last_avg, last_hit = ("Last 10 avg", "Last 10 over line") if sport == "NBA" else ("Last 8 avg", "Last 8 over line")
     matchup = "Defence vs role" if sport == "NBA" else "Defence vs position"
+    blank = a[["_gid", "Player", "_stat"]].isna().any(axis=1)
+    if blank.any():
+        print(f"{sport}: {int(blank.sum())} app lines skipped (no game, player or stat)")
     for (gid, player, st), g in a.groupby(["_gid", "Player", "_stat"], sort=False):
         g = g.assign(_o=g.App.map(ORDER).fillna(3))
         played = g[~g.App.isin(COMPARE_ONLY)].sort_values(["Chance %", "_o"], ascending=[False, True])
