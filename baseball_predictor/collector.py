@@ -1,0 +1,135 @@
+"""Every game in the configured leagues from the MLB Stats API schedule (one request per month per sport), plus each finished game's
+starting pitchers and their lines from its box score (fetched once). Kept in the model memory (games.csv.gz); each run refetches the
+last 10 days and the next HORIZON_DAYS."""
+import concurrent.futures as cf
+import datetime as dt
+import time
+
+import pandas as pd
+import requests
+
+from config import API, GAME_TYPES, HISTORY_START, HORIZON_DAYS, LEAGUES, MEMORY, SPORTS
+
+FILE = MEMORY / "games.csv.gz"
+COLS = ["id", "sport", "league", "season", "date", "state", "status", "game_type", "home", "away", "home_id", "away_id",
+        "hs", "as_", "h5", "a5", "innings", "home_sp", "away_sp", "home_sp_id", "away_sp_id", "home_sp_ip", "home_sp_r",
+        "away_sp_ip", "away_sp_r", "box"]
+
+
+def get(url, params=None):
+    for attempt in range(4):
+        try:
+            r = requests.get(url, params=params, timeout=30)
+            r.raise_for_status()
+            return r.json()
+        except Exception:
+            time.sleep(1 + 2 * attempt)
+    return None
+
+
+_team_league = {}
+
+
+def team_league(sport, season):
+    key = (sport, season)
+    if key not in _team_league:
+        j = get(f"{API}/teams", {"sportId": sport, "season": season}) or {}
+        _team_league[key] = {t["id"]: (t.get("league") or {}).get("id") for t in j.get("teams", [])}
+    return _team_league[key]
+
+
+def ip(v):
+    """'6.2' innings -> 6.667"""
+    try:
+        whole, _, frac = str(v).partition(".")
+        return int(whole) + int(frac or 0) / 3
+    except ValueError:
+        return None
+
+
+def parse(g, sport):
+    if g.get("gameType") not in GAME_TYPES:
+        return None
+    season = int(g.get("season", 0) or 0)
+    h, a = g["teams"]["home"], g["teams"]["away"]
+    tl = team_league(sport, season)
+    lg = tl.get(h["team"]["id"]) or tl.get(a["team"]["id"])
+    if lg not in LEAGUES:
+        return None
+    ls = g.get("linescore") or {}
+    inn = ls.get("innings") or []
+    h5 = sum((i.get("home") or {}).get("runs") or 0 for i in inn[:5]) if len(inn) >= 5 else None
+    a5 = sum((i.get("away") or {}).get("runs") or 0 for i in inn[:5]) if len(inn) >= 5 else None
+    hp, ap = h.get("probablePitcher") or {}, a.get("probablePitcher") or {}
+    return dict(id=str(g["gamePk"]), sport=SPORTS[sport], league=lg, season=season, date=g["gameDate"],
+                state=g["status"]["abstractGameState"], status=g["status"]["detailedState"], game_type=g["gameType"],
+                home=h["team"]["name"], away=a["team"]["name"], home_id=h["team"]["id"], away_id=a["team"]["id"],
+                hs=h.get("score"), as_=a.get("score"), h5=h5, a5=a5, innings=len(inn) or None,
+                home_sp=hp.get("fullName"), away_sp=ap.get("fullName"), home_sp_id=hp.get("id"), away_sp_id=ap.get("id"))
+
+
+def months(start, end):
+    d = start.replace(day=1)
+    while d <= end:
+        nxt = (d + dt.timedelta(days=32)).replace(day=1)
+        yield max(d, start), min(nxt - dt.timedelta(days=1), end)
+        d = nxt
+
+
+def box(pk):
+    j = get(f"{API}/game/{pk}/boxscore")
+    if not j:
+        return None
+    out = {}
+    for side in ("home", "away"):
+        t = j["teams"][side]
+        if not t.get("pitchers"):
+            return None
+        pid = t["pitchers"][0]
+        st = t["players"].get(f"ID{pid}", {})
+        pit = (st.get("stats") or {}).get("pitching") or {}
+        out.update({f"{side}_sp": st.get("person", {}).get("fullName"), f"{side}_sp_id": pid,
+                    f"{side}_sp_ip": ip(pit.get("inningsPitched")), f"{side}_sp_r": pit.get("runs")})
+    return out
+
+
+def collect():
+    old = pd.read_csv(FILE, dtype={"id": str}) if FILE.exists() else pd.DataFrame(columns=COLS)
+    today = dt.datetime.now(dt.timezone.utc).date()
+    start = today - dt.timedelta(days=10) if len(old) else dt.date.fromisoformat(HISTORY_START)
+    end = today + dt.timedelta(days=HORIZON_DAYS)
+    jobs = [(s, a, b) for s in SPORTS for a, b in months(start, end)]
+    rows = []
+    for s, a, b in jobs:
+        j = get(f"{API}/schedule", {"sportId": s, "startDate": a.isoformat(), "endDate": b.isoformat(),
+                                    "hydrate": "probablePitcher,linescore"})
+        for d in (j or {}).get("dates", []):
+            for g in d["games"]:
+                r = parse(g, s)
+                if r:
+                    rows.append(r)
+    new = pd.DataFrame(rows, columns=COLS).drop_duplicates("id", keep="last")
+    # keep box-score lines already fetched
+    if len(old):
+        keep = old.set_index("id")[["home_sp", "away_sp", "home_sp_id", "away_sp_id", "home_sp_ip", "home_sp_r",
+                                    "away_sp_ip", "away_sp_r", "box"]]
+        done = new.id.isin(keep.index[pd.to_numeric(keep.box, errors="coerce") == 1])
+        for c in keep.columns:
+            new.loc[done, c] = new.loc[done, "id"].map(keep[c]).values
+    allm = pd.concat([old[~old.id.isin(new.id)], new]).drop_duplicates("id", keep="last")
+    need = allm[(allm.state == "Final") & (pd.to_numeric(allm.box, errors="coerce") != 1)].id.tolist()
+    with cf.ThreadPoolExecutor(16) as ex:
+        for pk, b in zip(need, ex.map(box, need)):
+            if b:
+                i = allm.index[allm.id == pk]
+                for k, v in b.items():
+                    allm.loc[i, k] = v
+                allm.loc[i, "box"] = 1
+    allm = allm.sort_values(["date", "id"])
+    allm.to_csv(FILE, index=False)
+    print(f"Games: {len(allm)} stored, {len(new)} fetched this run, {len(need)} box scores requested")
+    return allm
+
+
+if __name__ == "__main__":
+    collect()
