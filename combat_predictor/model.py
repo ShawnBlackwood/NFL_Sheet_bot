@@ -72,15 +72,18 @@ def finish_survival(f):
     """{rounds scheduled: function(L) -> share of finishes that came after L rounds}."""
     d = f[(f.distance == 0) & f.length.notna()]
     out = {}
-    for rs in (3, 5):
-        x = np.sort(d[d.rounds_sched == rs].length.values) if (d.rounds_sched == rs).sum() > 30 else np.sort(d.length.values)
+    for rs in sorted({3, 5} | set(d.rounds_sched.dropna().astype(int))):
+        own = d[d.rounds_sched == rs].length.values
+        if len(own) <= 30:  # too few: finishes of fights scheduled at least this long that ended within rs rounds
+            own = d[(d.rounds_sched >= rs) & (d.length <= rs)].length.values
+        x = np.sort(own)
         out[rs] = (lambda L, x=x: float((x > L).mean()) if len(x) else 0.5)
     return out
 
 
 def price(p1, p_dist, rounds_sched, surv):
-    lines = [1.5, 2.5] if rounds_sched <= 3 else [1.5, 2.5, 3.5, 4.5]
-    s = surv.get(5 if rounds_sched >= 5 else 3)
+    lines = [L for L in (1.5, 2.5, 3.5, 4.5) if L < max(rounds_sched, 3)]
+    s = surv.get(rounds_sched) or surv.get(5 if rounds_sched >= 5 else 3) or (lambda L: 0.5)
     return {"p1": p1, "dist": p_dist,
             "over": {L: p_dist + (1 - p_dist) * s(L) for L in lines},
             "f1_dec": p1 * p_dist, "f1_finish": p1 * (1 - p_dist), "f2_dec": (1 - p1) * p_dist, "f2_finish": (1 - p1) * (1 - p_dist)}

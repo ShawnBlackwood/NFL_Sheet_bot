@@ -151,3 +151,19 @@ def test_baseball_bad_box_and_404(monkeypatch):
     monkeypatch.setattr(bb_col.requests, "get", lambda *a, **k: calls.append(1) or R())
     monkeypatch.setattr(bb_col.time, "sleep", lambda s: pytest.fail("no sleep on a 404"))
     assert real_get("x") is None and len(calls) == 1
+
+
+def test_mma_four_round_fights_use_their_own_curve():
+    f = pd.DataFrame({"distance": [0] * 40 + [0] * 5, "length": [1.5] * 20 + [4.5] * 20 + [3.8] * 5,
+                      "rounds_sched": [5] * 40 + [4] * 5})
+    surv = mma.finish_survival(f)
+    pr = mma.price(0.5, 0.4, 4, surv)
+    assert set(pr["over"]) == {1.5, 2.5, 3.5}
+    assert pr["over"][3.5] > 0.4          # finishes in round 4 still count past 3.5
+    assert surv[3](2.0) == 0.0            # the 3-round fallback holds only finishes within 3 rounds
+
+
+def test_baseball_box_needs_pitching_line_and_gives_up(monkeypatch):
+    side = {"pitchers": [1], "players": {"ID1": {"person": {"fullName": "A"}, "stats": {"pitching": {}}}}}
+    monkeypatch.setattr(bb_col, "get", lambda *a, **k: {"teams": {"home": side, "away": side}})
+    assert bb_col.box(1) is None

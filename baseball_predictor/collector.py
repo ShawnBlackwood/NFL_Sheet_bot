@@ -31,6 +31,8 @@ def get(url, params=None, tries=4):
 
 
 _team_league = {}
+_failed_lookups = set()
+BOX_TRIES = 3  # a final game whose box score is still unusable after this many runs is not asked for again
 
 
 def team_league(sport, season):
@@ -38,6 +40,7 @@ def team_league(sport, season):
     if key not in _team_league:
         j = get(f"{API}/teams", {"sportId": sport, "season": season})
         if not j:
+            _failed_lookups.add(key)
             return {}  # failed lookup: not cached, so the next game of this season tries again
         _team_league[key] = {t["id"]: (t.get("league") or {}).get("id") for t in j.get("teams", [])}
     return _team_league[key]
@@ -99,6 +102,8 @@ def _box(j):
         pid = t["pitchers"][0]
         st = t["players"].get(f"ID{pid}", {})
         pit = (st.get("stats") or {}).get("pitching") or {}
+        if pit.get("inningsPitched") is None:
+            return None  # no pitching line yet: not complete, asked for again next run
         out.update({f"{side}_sp": (st.get("person") or {}).get("fullName"), f"{side}_sp_id": pid,
                     f"{side}_sp_ip": ip(pit.get("inningsPitched")), f"{side}_sp_r": pit.get("runs")})
     return out
@@ -131,14 +136,20 @@ def collect():
         for c in keep.columns:
             new.loc[done, c] = new.loc[done, "id"].map(keep[c]).values
     allm = pd.concat([old[~old.id.isin(new.id)], new]).drop_duplicates("id", keep="last").reset_index(drop=True)
-    need = allm[(allm.state == "Final") & (pd.to_numeric(allm.box, errors="coerce") != 1)].id.tolist()
+    if _failed_lookups and not len(old):
+        # a first backfill that could not map a season's teams would drop that season for good: save nothing, retry next run
+        raise RuntimeError(f"team lookups failed for {sorted(_failed_lookups)}; backfill not saved")
+    bx = pd.to_numeric(allm.box, errors="coerce").fillna(0)   # 1 = done, -n = n failed tries
+    need = allm[(allm.state == "Final") & (bx != 1) & (bx > -BOX_TRIES)].id.tolist()
     with cf.ThreadPoolExecutor(16) as ex:
         for pk, b in zip(need, ex.map(box, need)):
+            i = allm.index[allm.id == pk]
             if b:
-                i = allm.index[allm.id == pk]
                 for k, v in b.items():
                     allm.loc[i, k] = v
                 allm.loc[i, "box"] = 1
+            else:
+                allm.loc[i, "box"] = bx[i].values - 1
     allm = allm.sort_values(["date", "id"])
     allm.to_csv(FILE, index=False)
     print(f"Games: {len(allm)} stored, {len(new)} fetched this run, {len(need)} box scores requested")

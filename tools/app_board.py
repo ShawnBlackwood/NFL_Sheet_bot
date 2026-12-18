@@ -29,7 +29,7 @@ FETCHED = set()
 def mem(bot, name):
     if bot not in FETCHED:
         subprocess.run(["git", "-C", REPO, "fetch", "-q", "origin", f"{bot}-model-memory:refs/remotes/origin/{bot}-model-memory"],
-                       check=True)
+                       check=False)  # a missing branch: the show below finds nothing and that sport is skipped
         FETCHED.add(bot)
     r = subprocess.run(["git", "-C", REPO, "show", f"origin/{bot}-model-memory:{name}"], capture_output=True)
     if r.returncode or not r.stdout:

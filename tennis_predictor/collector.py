@@ -53,14 +53,19 @@ def parse(e):
     out = []
     for g in e.get("groupings", []):
         name = (g.get("grouping") or {}).get("displayName", "")
-        if "Singles" not in name:
+        low = name.lower()
+        if "singles" not in low or any(w in low for w in ("wheelchair", "quad", "boys", "girls", "junior", "legends", "mixed")):
             continue
-        tour = "ATP" if name.startswith("Men") else "WTA"
+        tour = "ATP" if low.startswith("men") else "WTA" if low.startswith("women") else None
+        if not tour:
+            continue
         for c in g.get("competitions", []):
             cs = sorted(c.get("competitors", []), key=lambda x: x.get("order", 9))
             if len(cs) != 2 or not all(x.get("athlete") for x in cs):
                 continue
-            st = c["status"]["type"]
+            st = (c.get("status") or {}).get("type") or {}
+            if not c.get("id") or not st:
+                continue  # malformed entry: skip it, keep the rest
             l1, l2 = cs[0].get("linescores") or [], cs[1].get("linescores") or []
             sets = list(zip([x.get("value") for x in l1], [x.get("value") for x in l2]))
             g1 = sum(int(a or 0) for a, _ in sets)

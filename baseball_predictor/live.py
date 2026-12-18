@@ -56,6 +56,10 @@ def predict(g, now, cal):
             x[f"{k}_p"] = calibrate.apply(pk[k][2], cal, k)
         x["fair_total"] = pk["fair_total"]
         out.append(x)
+    priced = {str(x["id"]) for x in out}
+    left = up[~up.id.astype(str).isin(priced)]
+    if len(left):  # leagues with too little recent history (under 60 games) are not priced
+        print("Not priced (too little league history):", ", ".join(f"{model.lg_name(k)} {len(v)} games" for k, v in left.groupby("league")))
     return out
 
 
