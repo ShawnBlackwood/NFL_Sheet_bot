@@ -107,3 +107,47 @@ def test_baseball_failed_team_lookup_not_cached(monkeypatch):
     assert bb_col.team_league(17, 2099) == {}
     assert bb_col.team_league(17, 2099) == {}
     assert len(calls) == 2
+
+
+def load_live(bot):
+    saved = {k: sys.modules.pop(k) for k in SHARED + ("live",) if k in sys.modules}
+    path = str(ROOT / bot)
+    sys.path.insert(0, path)
+    try:
+        return importlib.import_module("live")
+    finally:
+        sys.path.remove(path)
+        for k in SHARED + ("live",):
+            sys.modules.pop(k, None)
+        sys.modules.update(saved)
+
+
+def test_baseball_learn_empty_history_and_dedupe(monkeypatch, tmp_path):
+    live = load_live("baseball_predictor")
+    monkeypatch.setattr(live, "CAL", tmp_path / "cal.json")
+    out = live.learn(pd.DataFrame(), pd.DataFrame())          # first run: nothing to learn from, no crash
+    assert set(out) == set(live.KINDS) and all(v["n"] == 0 for v in out.values())
+    row = {"id": "7", "hs": 5.0, **{f"{k}_p": 0.6 for k in live.KINDS}, **{f"{k}_hit": 1 for k in live.KINDS}}
+    seen = {}
+    monkeypatch.setattr(live.calibrate, "learn", lambda path, groups: seen.update(groups) or {})
+    live.learn(pd.DataFrame([row]), pd.DataFrame([row]))     # same game in back-test and live log counts once
+    assert len(seen["ml"][0]) == 1
+
+
+def test_baseball_team_total_prefix_names():
+    pk = {"ml": ("Chicago", 0.6), "rl": ("Chicago", -1.5, 0.5), "total": ("Over", 8.5, 0.6), "tt": ("Chicago Cubs Over", 3.5, 0.6)}
+    # away "Chicago Cubs" scored 5, home "Chicago" scored 2: the away team total is graded on the away runs
+    assert bb.grade(pk, "Chicago", "Chicago Cubs", 2, 5)["tt_hit"] == 1
+
+
+def test_baseball_bad_box_and_404(monkeypatch):
+    real_get = bb_col.get
+    monkeypatch.setattr(bb_col, "get", lambda *a, **k: {"teams": {"home": {"pitchers": [1]}}})
+    assert bb_col.box(1) is None                             # malformed: skipped, no exception
+
+    class R:
+        status_code = 404
+    calls = []
+    monkeypatch.setattr(bb_col.requests, "get", lambda *a, **k: calls.append(1) or R())
+    monkeypatch.setattr(bb_col.time, "sleep", lambda s: pytest.fail("no sleep on a 404"))
+    assert real_get("x") is None and len(calls) == 1

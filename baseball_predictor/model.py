@@ -168,7 +168,7 @@ def grade(pk, home, away, hs, as_):
     side, line, _ = pk["total"]
     out["total_hit"] = int((hs + as_ > line) == (side == "Over"))
     side, line, _ = pk["tt"]
-    team_runs = hs if side.startswith(home + " ") else as_
+    team_runs = hs if side.rsplit(" ", 1)[0] == home else as_
     out["tt_hit"] = int((team_runs > line) == side.endswith("Over"))
     return out
 

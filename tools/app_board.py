@@ -78,7 +78,7 @@ for sport, bot in (("NBA", "nba"), ("NFL", "nfl")):
         # ParlayPlay is only worth a note when it posts a different, easier line (a point or more of chance)
         cmp_better = bool(len(played) and len(cmp_) and ((cmp_.Line != b.Line) & (cmp_["Chance %"] >= b["Chance %"] + 1.0)).any())
         lines = {SHORT[app]: (cell(best_of(g[g.App == app], b)) if (g.App == app).any() else "") for app in APPS}
-        diff = pd.Series([best_of(g[g.App == x], b).Line for x in g.App.unique()]).nunique() > 1
+        diff = len({(float(r.Line), r.Lean) for r in (best_of(played[played.App == x], b) for x in played.App.unique())}) > 1
         tip = b._t.tz_convert("America/Chicago")
         rows.append({
             "sport": sport, "game": " · ".join(sorted([str(b.Team), str(b.Opp)])), "tip": b._t.strftime("%Y-%m-%dT%H:%M:%SZ"),

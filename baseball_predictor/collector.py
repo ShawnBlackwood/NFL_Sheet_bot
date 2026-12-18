@@ -16,14 +16,17 @@ COLS = ["id", "sport", "league", "season", "date", "state", "status", "game_type
         "away_sp_ip", "away_sp_r", "box"]
 
 
-def get(url, params=None):
-    for attempt in range(4):
+def get(url, params=None, tries=4):
+    for attempt in range(tries):
         try:
             r = requests.get(url, params=params, timeout=30)
+            if 400 <= r.status_code < 500 and r.status_code != 429:
+                return None  # permanent (404 and the like): retrying will not help
             r.raise_for_status()
             return r.json()
         except Exception:
-            time.sleep(1 + 2 * attempt)
+            if attempt < tries - 1:
+                time.sleep(1 + 2 * attempt)
     return None
 
 
@@ -79,7 +82,13 @@ def months(start, end):
 
 
 def box(pk):
-    j = get(f"{API}/game/{pk}/boxscore")
+    try:
+        return _box(get(f"{API}/game/{pk}/boxscore"))
+    except (KeyError, TypeError, AttributeError, IndexError):
+        return None  # malformed box score: skipped, tried again next run
+
+
+def _box(j):
     if not j:
         return None
     out = {}
@@ -90,7 +99,7 @@ def box(pk):
         pid = t["pitchers"][0]
         st = t["players"].get(f"ID{pid}", {})
         pit = (st.get("stats") or {}).get("pitching") or {}
-        out.update({f"{side}_sp": st.get("person", {}).get("fullName"), f"{side}_sp_id": pid,
+        out.update({f"{side}_sp": (st.get("person") or {}).get("fullName"), f"{side}_sp_id": pid,
                     f"{side}_sp_ip": ip(pit.get("inningsPitched")), f"{side}_sp_r": pit.get("runs")})
     return out
 
@@ -106,8 +115,11 @@ def collect():
         j = get(f"{API}/schedule", {"sportId": s, "startDate": a.isoformat(), "endDate": b.isoformat(),
                                     "hydrate": "probablePitcher,linescore"})
         for d in (j or {}).get("dates", []):
-            for g in d["games"]:
-                r = parse(g, s)
+            for g in d.get("games") or []:
+                try:
+                    r = parse(g, s)
+                except (KeyError, TypeError, AttributeError):
+                    r = None  # malformed schedule entry: skip it, keep the rest
                 if r:
                     rows.append(r)
     new = pd.DataFrame(rows, columns=COLS).drop_duplicates("id", keep="last")

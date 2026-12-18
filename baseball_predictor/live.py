@@ -145,9 +145,12 @@ def backtest_tab(bt):
 
 
 def learn(log, bt):
-    d = pd.concat([bt] + ([log[log.hs.notna()]] if len(log) else []), ignore_index=True)
-    return calibrate.learn(CAL, {k: (pd.to_numeric(d[f"{k}_p"], errors="coerce"), pd.to_numeric(d[f"{k}_hit"], errors="coerce"))
-                                 for k in KINDS})
+    graded = log[log.hs.notna()] if len(log) and "hs" in log else pd.DataFrame()
+    if len(bt) and len(graded) and "id" in bt and "id" in graded:
+        bt = bt[~bt.id.astype(str).isin(graded.id.astype(str))]  # a game graded live is counted once
+    d = pd.concat([x for x in (bt, graded) if len(x)], ignore_index=True) if len(bt) or len(graded) else pd.DataFrame()
+    col = lambda c: pd.to_numeric(d[c], errors="coerce") if c in d else pd.Series(dtype=float)  # noqa: E731
+    return calibrate.learn(CAL, {k: (col(f"{k}_p"), col(f"{k}_hit")) for k in KINDS})
 
 
 def results_tab(log):

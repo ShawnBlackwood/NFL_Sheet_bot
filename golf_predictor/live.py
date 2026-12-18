@@ -109,7 +109,12 @@ def main():
         field = [p for p in str(ev.field).split("|") if p]
         b, totals = model.simulate(field, sk)
         boards[str(ev.event_id)] = b
-        tabs[f"{TOURS.get(ev.tour, ev.tour)} Board"] = board_tab(b, ev)
+        name = f"{TOURS.get(ev.tour, ev.tour)} Board"
+        n = 2
+        while name in tabs:  # a second event of the same tour in the window gets its own tab
+            name = f"{TOURS.get(ev.tour, ev.tour)} Board {n}"
+            n += 1
+        tabs[name] = board_tab(b, ev)
         mtabs.append(matchup_tab(field, b, totals, ev))
     for t in TOURS.values():
         tabs.setdefault(f"{t} Board", pd.DataFrame({"Event": [f"No {t} stroke-play event with a field posted in the next "
