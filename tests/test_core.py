@@ -9,6 +9,7 @@ for p in (ROOT, ROOT / "nba_predictor", ROOT / "tools" / "lineup"):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
+import numpy as np
 import pandas as pd
 
 from core import oddsapi
@@ -153,3 +154,52 @@ def test_app_props_parlayplay_is_comparison_only():
         lineup.memory = real
     assert len(out) == 1 and "(PrizePicks)" in out[0]["pick"] and "60.5" in out[0]["pick"], out
     assert any("ParlayPlay" in x["pick"] for x in out[0]["alts"]), out[0]["alts"]  # still shown, for comparison
+
+
+def _rule_history(seed=3):
+    """Graded bets in time order: a wide-gap band (raw gap 20-30 pts) that wins steadily on many bets, and a narrow band
+    (gap 6-12, priced 61-65c) that won on its first few bets and then loses."""
+    rng = np.random.default_rng(seed)
+    rows = []
+    for i in range(900):
+        if i % 3 == 0:   # steady winner: priced 40c, bot says 65c, wins 50% (ROI +25%)
+            rows.append((0.65, 0.40, float(rng.random() < 0.50)))
+        elif i % 3 == 1:  # narrow band: priced 63c, bot says 72c; wins early, loses late
+            rows.append((0.72, 0.63, float(rng.random() < (0.85 if i < 300 else 0.45))))
+        else:             # small edges that lose
+            rows.append((0.53, 0.50, float(rng.random() < 0.45)))
+    p, c, y = map(np.array, zip(*rows))
+    return p, c, y
+
+
+def test_tune_rule_reaches_wide_gaps_and_prefers_big_samples(tmp_path):
+    from core import market
+    p, c, y = _rule_history()
+    r = market.tune_rule(tmp_path / "rule.json", p, c, y, p_adj=0.4 * p + 0.6 * c, force=True)
+    assert r["version"] == market.RULE_VERSION
+    assert r["tuned"] and r["max_gap"] >= 0.25  # the 25-pt band is inside the rule the tuner keeps
+    assert r["candidate"]["check_roi"] > 0
+
+
+def test_tune_rule_reruns_when_grid_version_changes(tmp_path):
+    import json
+    from core import market
+    path = tmp_path / "rule.json"
+    path.write_text(json.dumps({**market.DEFAULT_RULE, "tuned": False, "version": 2,
+                                "at": datetime.now(timezone.utc).isoformat()}))
+    p, c, y = _rule_history()
+    r = market.tune_rule(path, p, c, y, p_adj=0.4 * p + 0.6 * c)  # a fresh version-2 file must not short-circuit
+    assert r["version"] == market.RULE_VERSION and "candidate" in r
+
+
+def test_clv_table_bet_rule_row_uses_anchored_chances():
+    from core import market
+    p0 = np.array([0.60, 0.60, 0.60])
+    price = np.array([0.50, 0.50, 0.50])
+    adj = np.array([0.51, 0.51, 0.51])  # anchored edge 1 pt: under the 2.5-pt rule, though the raw gap is 10
+    t = market.clv_table(p0, price, price + 0.01, np.array([1, 0, 1]), price, p_adj=adj)
+    rule_row = t[t["Bot's edge when priced"].str.startswith("Bet rule")]
+    assert rule_row.empty or int(rule_row.Sides.iloc[0]) == 0
+    assert int(t[t["Bot's edge when priced"] == "Outside the bet rule"].Sides.iloc[0]) == 3
+    raw = market.clv_table(p0, price, price + 0.01, np.array([1, 0, 1]), price)  # without p_adj: the raw-gap rule lets them in
+    assert int(raw[raw["Bot's edge when priced"].str.startswith("Bet rule")].Sides.iloc[0]) == 3
