@@ -83,6 +83,15 @@ def read_weight(path: Path, default: float = DEFAULT_W) -> float:
 #   * is tuned on older graded bets and must also win on the newest ones it was not tuned on (tune_rule);
 #   * pauses itself when its own graded bets have clearly lost (90% range of the ROI below zero on RULE_MIN_N+ bets);
 #   * one bet per game in the Best Bets tabs (best_bets_tab).
+# Dec 19, 2026 review: the default's 12-point raw-gap cap threw away the bets that made money. On 1,581 graded college
+# moneylines the sides with a raw gap over 12 returned +12.5% (+9.2% on the older 70%, +20.7% on the newest 30%) with
+# +4.9 pts of CLV, while the 6-12 band the CLV report showed returned -0.3%. The tuner could not find this: its grid stopped
+# at a 15-point cap and its edge steps stopped at 6 points. The grid now reaches a 30-point cap (past that a gap is treated
+# as a data error, as before) and edges up to 8 points, still checked on the newest bets it never saw. It also ranks the
+# candidates by ROI less one standard error instead of raw ROI, so it stops picking narrow bands that won on a few lucky bets
+# (on the college history the old ranking chose a 188-bet band that went on to lose 8.7% on the newest bets; the new one
+# chooses a 404-bet band, +5.9%, that returned +6.3% on 176 newer bets it never saw, against -0.6% for the default). The CLV report's
+# "Bet rule" row also graded the old raw-gap rule, not the anchored one in use; callers now pass the anchored chances.
 BET_MIN_EDGE = float(os.environ.get("BET_MIN_EDGE", 0.025))
 BET_MIN_GAP = float(os.environ.get("BET_MIN_GAP", 0.06))   # only used where a caller has no anchored chance (the old raw rule)
 BET_MAX_GAP = float(os.environ.get("BET_MAX_GAP", 0.12))
@@ -173,7 +182,9 @@ BET_RULE_LABEL = rule_label()
 
 
 # ------------------------------------------------------------------ the bet rule, tuned from each bot's own results
-RULE_GRID = {"min_edge": (0.015, 0.025, 0.04, 0.06), "max_gap": (0.08, 0.12, 0.15), "max_price": (0.65, 0.75)}
+RULE_GRID = {"min_edge": (0.015, 0.025, 0.04, 0.06, 0.08), "max_gap": (0.08, 0.12, 0.15, 0.20, 0.30),
+             "max_price": (0.60, 0.65, 0.75)}
+RULE_VERSION = 3       # bump when the grid changes, so every bot re-tunes on its next run instead of waiting out the week
 RULE_MIN_N = 100       # graded bets before a tuned rule can replace the default, or a losing record can pause betting
 RULE_MIN_GAIN = 0.03   # ROI a tuned rule must beat the default's by, on the newest bets it was NOT tuned on
 RULE_HOLDOUT = 0.3     # newest share of graded bets kept back to check the tuned rule
@@ -209,7 +220,8 @@ def _roi_band(roi, runs=2000, seed=7):
 
 
 def tune_rule(path: Path, p0, price0, won, spread=None, p_adj=None, force=False) -> dict:
-    """Once a week: look for the edge and price limits that would have made the most money on the older graded bets, and keep
+    """Once a week: look for the edge and price limits that made the most money on the older graded bets (ROI less one standard
+    error, so bigger samples win ties with luckier small ones), and keep
     them only if they also beat the default on the newest RULE_HOLDOUT of bets they never saw. Then grade the rule in use on
     every graded bet: if it has clearly lost (90% range of its ROI below zero on RULE_MIN_N+ bets) betting pauses.
     Rows must be in the order the bets were made. p_adj: anchored chances (default: p0). Saved to `path` for load_rule."""
@@ -219,7 +231,7 @@ def tune_rule(path: Path, p0, price0, won, spread=None, p_adj=None, force=False)
         try:
             old = json.loads(path.read_text())
             age = (_dt.datetime.now(_dt.timezone.utc) - _dt.datetime.fromisoformat(old["at"])).days
-            if age < RULE_EVERY_DAYS and old.get("version", 1) >= 2:
+            if age < RULE_EVERY_DAYS and old.get("version", 1) >= RULE_VERSION:
                 return old
         except (OSError, ValueError, KeyError):
             pass
@@ -244,9 +256,12 @@ def tune_rule(path: Path, p0, price0, won, spread=None, p_adj=None, force=False)
                 m = mask(r, train)
                 if m.sum() < RULE_MIN_N * (1 - RULE_HOLDOUT):
                     continue
-                roi = float(d.roi[m].mean())
-                if best is None or roi > best["train_roi"]:
-                    best = {**r, "train_n": int(m.sum()), "train_roi": roi}
+                x = d.roi[m]
+                roi = float(x.mean())
+                # rank by the ROI less one standard error: a band that won on 400 bets beats one that won a little more on 80
+                score = roi - float(x.std()) / np.sqrt(len(x))
+                if best is None or score > best["train_score"]:
+                    best = {**r, "train_n": int(m.sum()), "train_roi": roi, "train_score": score}
     tuned = False
     if best is not None:
         mt = mask(best, test)
@@ -259,7 +274,7 @@ def tune_rule(path: Path, p0, price0, won, spread=None, p_adj=None, force=False)
     lo90, hi90 = _roi_band(d.roi[m].values)
     paused = n >= RULE_MIN_N and hi90 == hi90 and hi90 < 0
     note = f"its {n} graded bets returned {100 * roi:+.0f}% (90% range {100 * lo90:+.0f}% to {100 * hi90:+.0f}%)" if n else ""
-    out = {**rule, "tuned": tuned, "version": 2, "n": n, "roi": roi, "roi_90": [lo90, hi90], "paused": bool(paused),
+    out = {**rule, "tuned": tuned, "version": RULE_VERSION, "n": n, "roi": roi, "roi_90": [lo90, hi90], "paused": bool(paused),
            "pause_note": note if paused else "", "graded": int(len(d)), "default_check_roi": base_roi,
            "candidate": best, "at": _dt.datetime.now(_dt.timezone.utc).isoformat()}
 
@@ -279,7 +294,7 @@ def tune_rule(path: Path, p0, price0, won, spread=None, p_adj=None, force=False)
     return out
 
 
-def clv_table(p0, price0, close_fair, result=None, entry_fair=None) -> pd.DataFrame:
+def clv_table(p0, price0, close_fair, result=None, entry_fair=None, p_adj=None) -> pd.DataFrame:
     """Closing line value by the size of the bot's edge when it first priced the side.
 
     p0          the bot's chance for the side it would take, when first logged
@@ -288,10 +303,13 @@ def clv_table(p0, price0, close_fair, result=None, entry_fair=None) -> pd.DataFr
     result      1 / 0 for a graded win / loss (optional)
     entry_fair  the no-vig chance at entry, when the closing figure is one too (default: price0). Compare like with like:
                 a buy price at entry against a midpoint at close would show the bid/ask spread as a fake loss.
+    p_adj       the anchored chance (blended toward the market by the bot's learned weight), so the "Bet rule" row grades the
+                rule the bot really bets with; without it that row falls back to the old raw-gap rule.
 
     CLV is close_fair - price0 in probability points: positive means the market later agreed with the bot."""
     d = pd.DataFrame({"p0": p0, "price0": price0, "close": close_fair, "y": result if result is not None else np.nan,
-                      "entry": entry_fair if entry_fair is not None else price0}).dropna(subset=["p0", "price0", "close", "entry"])
+                      "entry": entry_fair if entry_fair is not None else price0,
+                      "adj": p_adj if p_adj is not None else np.nan}).dropna(subset=["p0", "price0", "close", "entry"])
     if d.empty:
         return pd.DataFrame()
     d["edge0"] = d.p0 - d.price0
@@ -307,7 +325,7 @@ def clv_table(p0, price0, close_fair, result=None, entry_fair=None) -> pd.DataFr
                      "Graded": len(g), "Won %": round(100 * g.y.mean(), 1) if len(g) else np.nan,
                      "ROI at entry price %": round(100 * float(np.mean(np.where(g.y == 1, 1 / g.price0 - 1, -1))), 1) if len(g) else np.nan})
     # The bet rule against everything else: the rule is only worth keeping if its rows beat the rest here.
-    ok = np.asarray(bet_ok(d.p0, d.price0), bool)  # raw chances here (no anchored ones are kept with the CLV history)
+    ok = np.asarray(bet_ok(d.p0, d.price0, p_adj=d.adj.values if p_adj is not None else None), bool)
     for mask, label in ((ok, rule_label()), (~ok, "Outside the bet rule")):
         s = d[mask]
         if s.empty:

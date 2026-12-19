@@ -1,0 +1,74 @@
+name: Golf Predictor
+
+# Collects PGA Tour and DP World Tour rounds and fields (ESPN), rates every player (strokes vs the field), simulates the next event
+# (win / top 5 / 10 / 20 / make cut / matchups), logs and grades the boards, and updates the Golf Google Sheet.
+on:
+  schedule:
+    - cron: '29 12 * * *'          # about 6 AM CT daily
+    - cron: '29 23 * * 2,3'        # Tuesday / Wednesday evening, once the week's field is final
+  workflow_dispatch:
+
+concurrency:
+  group: golf-predictor
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GOLF_MEMORY_DIR: ${{ github.workspace }}/model-memory
+      GOLF_SPREADSHEET_ID: ${{ vars.GOLF_SPREADSHEET_ID }}   # set this repo variable to the sheet's id (share the sheet with the service account)
+    defaults:
+      run:
+        working-directory: golf_predictor
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: golf_predictor/requirements.txt
+
+      - name: Install Python Dependencies
+        run: pip install -r requirements.txt
+
+      - name: Load model memory
+        working-directory: .
+        run: |
+          if git fetch --depth=1 origin golf-model-memory 2>/dev/null; then
+            git worktree add model-memory FETCH_HEAD
+            git -C model-memory checkout -B golf-model-memory
+          else
+            git worktree add --detach model-memory
+            git -C model-memory checkout --orphan golf-model-memory
+            git -C model-memory rm -rfq . || true
+          fi
+
+      - name: Sign in to Google (keyless)
+        if: vars.GCP_WORKLOAD_IDENTITY_PROVIDER != ''
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT || 'nfl-sheets-bot@nfl-predictor-515117.iam.gserviceaccount.com' }}
+
+      - name: Collect, predict, grade, publish
+        env:
+          GOOGLE_CREDS_JSON: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER == '' && secrets.GOOGLE_CREDS_JSON || '' }}
+          GCP_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT || 'nfl-sheets-bot@nfl-predictor-515117.iam.gserviceaccount.com' }}
+        run: python live.py
+
+      - name: Save model memory
+        if: always()
+        working-directory: model-memory
+        run: |
+          git add -A
+          if git diff --cached --quiet; then echo "No memory changes"; exit 0; fi
+          git -c user.name="golf-bot" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -qm "Golf update ${{ github.run_id }}"
+          git push origin golf-model-memory

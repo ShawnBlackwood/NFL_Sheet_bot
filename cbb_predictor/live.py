@@ -375,7 +375,7 @@ def clv_tab(log) -> pd.DataFrame:
     d_ord = np.argsort(d.first_logged.astype(str).values, kind="stable") if "first_logged" in d else np.arange(len(d))
     adj = blend(p0, entry, read_weight(MEMORY / "market_weight.json"))
     tune_rule(MEMORY / "bet_rule.json", p0[d_ord], entry[d_ord], won[d_ord], p_adj=adj[d_ord])
-    t = clv_table(p0, entry, close, won, entry)
+    t = clv_table(p0, entry, close, won, entry, p_adj=adj)
     return t if len(t) else pd.DataFrame({"Note": ["Not enough priced games yet."]})
 
 

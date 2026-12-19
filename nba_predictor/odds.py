@@ -175,6 +175,7 @@ def log_lines(proj, chances, stamp, act, final) -> pd.DataFrame:
             have = set(map(tuple, log[key].astype(str).values)) if len(log) else set()
             new = new[[tuple(map(str, k)) not in have for k in new[key].values]].drop_duplicates(key)
             log = pd.concat([log, new], ignore_index=True)[BOOK_COLS]
+    log["result"] = log.result.astype(object)  # an all-empty column reloads as numbers; it will hold OVER / UNDER / VOID
     # Grade: the box score once the game is final; a player who did not play is void.
     for i in log.index[log.result.isna() | (log.result == "")]:
         g, pid = str(log.at[i, "game_id"]), log.at[i, "player_id"]

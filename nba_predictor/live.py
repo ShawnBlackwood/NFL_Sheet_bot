@@ -229,7 +229,8 @@ def clv_tab(log) -> pd.DataFrame:
     close_mid = ((d.over_price.astype(float) + 1 - d.under_price.astype(float)) / 2).values
     entry_fair, close = np.where(take_over, mid0, 1 - mid0), np.where(take_over, close_mid, 1 - close_mid)
     won = np.where(d.result.isin(["OVER", "UNDER"]), np.where(take_over, d.result == "OVER", d.result == "UNDER"), np.nan)
-    t = clv_table(p0, price0, close, won, entry_fair)
+    adj_over = blend(d.p_over0.astype(float), mid0, read_weight(MEMORY / "market_weight.json"))  # same anchoring as tune_rule
+    t = clv_table(p0, price0, close, won, entry_fair, p_adj=np.where(take_over, adj_over, 1 - adj_over))
     return t if len(t) else pd.DataFrame({"Note": ["Not enough priced lines yet."]})
 
 
