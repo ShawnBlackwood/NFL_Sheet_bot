@@ -204,6 +204,7 @@ def log_lines(dists, stamp) -> pd.DataFrame:
             have = set(map(tuple, log[key].astype(str).values)) if len(log) else set()
             new = new[[tuple(map(str, k)) not in have for k in new[key].values]].drop_duplicates(key)
             log = pd.concat([log, new], ignore_index=True)[BOOK_COLS]
+    log["result"] = log.result.astype(object)  # an all-empty column reloads as numbers; it will hold OVER / UNDER / VOID
     open_rows = log.index[log.result.isna() | (log.result == "")]
     if len(open_rows):
         pg = pd.read_csv(PROCESSED / "player_games.csv", low_memory=False,

@@ -203,3 +203,25 @@ def test_clv_table_bet_rule_row_uses_anchored_chances():
     assert int(t[t["Bot's edge when priced"] == "Outside the bet rule"].Sides.iloc[0]) == 3
     raw = market.clv_table(p0, price, price + 0.01, np.array([1, 0, 1]), price)  # without p_adj: the raw-gap rule lets them in
     assert int(raw[raw["Bot's edge when priced"].str.startswith("Bet rule")].Sides.iloc[0]) == 3
+
+
+def test_nba_app_lines_grade_after_a_reload_with_no_results(tmp_path):
+    """Dec 19, 2026: the NBA and NFL app-line logs were saved with every result empty, reloaded with `result` as numbers, and
+    grading crashed on 'OVER' (Invalid value for dtype float64) before saving, so no line was logged or graded after Dec 6."""
+    if nba_odds is None:
+        return
+    path = tmp_path / "book_prop_log.csv.gz"
+    rows = [{"game_id": "401", "date": "2026-12-06", "player_id": "7", "player": "A", "stat": "pts", "book": "PrizePicks",
+             "line": 20.5, "p_over": 0.6, "book_over": 0.5, "projection": 22.0, "first_logged": "2026-12-06 05:23"},
+            {"game_id": "401", "date": "2026-12-06", "player_id": "8", "player": "B", "stat": "pts", "book": "Underdog",
+             "line": 10.5, "p_over": 0.4, "book_over": 0.5, "projection": 9.0, "first_logged": "2026-12-06 05:23"}]
+    pd.DataFrame(rows, columns=nba_odds.BOOK_COLS).to_csv(path, index=False, compression="gzip")
+    act = pd.DataFrame({"game_id": ["401"], "player_id": [7], "pts": [25.0]}).set_index(["game_id", "player_id"])
+    old = nba_odds.BOOK_LOG, nba_odds.configured
+    nba_odds.BOOK_LOG, nba_odds.configured = path, (lambda: False)
+    try:
+        log = nba_odds.log_lines(None, None, "2026-12-07 05:00", act, {"401"})
+    finally:
+        nba_odds.BOOK_LOG, nba_odds.configured = old
+    assert log.result.tolist() == ["OVER", "VOID"]  # player 8 has no box score: void
+    assert pd.read_csv(path).result.tolist() == ["OVER", "VOID"]
