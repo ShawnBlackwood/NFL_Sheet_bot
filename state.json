@@ -496,7 +496,7 @@
       "shift_eff": 0.009722500230567472,
       "spread_eff": 1.011853021936168,
       "validation_weeks": 8,
-      "validation_gain": -0.0006745199759423939,
+      "validation_gain": -0.0006745199759423923,
       "active": false
     },
     "QB|Pass Yards": {
@@ -582,7 +582,7 @@
       "shift_eff": -0.0064568373508405675,
       "spread_eff": 1.0074048346871576,
       "validation_weeks": 8,
-      "validation_gain": -0.002218289448406739,
+      "validation_gain": -0.0022182894484067393,
       "active": false
     },
     "RB|Rush Yards": {
@@ -624,7 +624,7 @@
       "shift_eff": 0.024371814484017255,
       "spread_eff": 1.0040505930573274,
       "validation_weeks": 8,
-      "validation_gain": 4.625122146801114e-05,
+      "validation_gain": 4.625122146801095e-05,
       "active": false
     },
     "WR/TE|Receiving Yards": {
@@ -646,7 +646,7 @@
       "shift_eff": 0.03461692723835563,
       "spread_eff": 0.997650055513278,
       "validation_weeks": 8,
-      "validation_gain": 0.00013306354962601082,
+      "validation_gain": 0.00013306354962601072,
       "active": false
     },
     "WR/TE|Rush+Rec TDs": {
@@ -753,11 +753,11 @@
     "last_update": "2026-12-19T15:58:51.424974+00:00",
     "market_weight": 0.35000000000000003,
     "market_weight_by_type": {
-      "Moneyline": 0.6605839416058394,
+      "Moneyline": 0.6646489104116223,
       "Player Prop": 0.2036307890914959,
-      "Spread": 0.48633464925599756,
-      "Team Total": 0.7377306273062731,
-      "Total": 0.6126400996264011
+      "Spread": 0.4864986498649865,
+      "Team Total": 0.7385805277525023,
+      "Total": 0.6131751227495909
     }
   },
   "last_retune": "2026-12-19T15:58:46.321637+00:00",
