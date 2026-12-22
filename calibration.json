@@ -1,28 +1,28 @@
 {
  "spread": {
-  "n": 1660,
+  "n": 1662,
   "a_hat": 1.02,
   "a": 1.018,
   "said": 0.7341,
-  "came_true": 0.7386,
-  "ll_raw": 0.5691,
-  "ll_learned": 0.5691
+  "came_true": 0.7389,
+  "ll_raw": 0.5688,
+  "ll_learned": 0.5688
  },
  "team total": {
-  "n": 1661,
+  "n": 1663,
   "a_hat": 0.98,
   "a": 0.982,
-  "said": 0.7541,
-  "came_true": 0.7508,
-  "ll_raw": 0.5594,
-  "ll_learned": 0.5594
+  "said": 0.7542,
+  "came_true": 0.7511,
+  "ll_raw": 0.559,
+  "ll_learned": 0.559
  },
  "total goals": {
-  "n": 1661,
+  "n": 1663,
   "a_hat": 0.7,
   "a": 0.732,
-  "said": 0.6071,
-  "came_true": 0.578,
+  "said": 0.607,
+  "came_true": 0.5785,
   "ll_raw": 0.6772,
   "ll_learned": 0.6741
  }
