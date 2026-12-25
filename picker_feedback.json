@@ -1,96 +1,96 @@
 {
  "legs": {
   "ast|OVER": {
-   "n": 2628,
+   "n": 2662,
    "pred": 0.7206,
-   "real": 0.7892,
-   "adj": 0.0666,
+   "real": 0.7878,
+   "adj": 0.0652,
    "muted": false
   },
   "ast|UNDER": {
-   "n": 5245,
-   "pred": 0.8175,
-   "real": 0.7754,
-   "adj": -0.0415,
+   "n": 5304,
+   "pred": 0.8176,
+   "real": 0.7762,
+   "adj": -0.0408,
    "muted": false
   },
   "blk|OVER": {
-   "n": 249,
-   "pred": 0.6021,
-   "real": 0.6747,
-   "adj": 0.0549,
+   "n": 254,
+   "pred": 0.6028,
+   "real": 0.6732,
+   "adj": 0.0536,
    "muted": false
   },
   "blk|UNDER": {
-   "n": 855,
-   "pred": 0.7591,
-   "real": 0.7708,
-   "adj": 0.0106,
+   "n": 862,
+   "pred": 0.7585,
+   "real": 0.7715,
+   "adj": 0.0119,
    "muted": false
   },
   "pts|OVER": {
-   "n": 4071,
+   "n": 4119,
    "pred": 0.7301,
-   "real": 0.7549,
-   "adj": 0.0242,
+   "real": 0.7533,
+   "adj": 0.0228,
    "muted": false
   },
   "pts|UNDER": {
-   "n": 7904,
-   "pred": 0.7817,
-   "real": 0.7643,
-   "adj": -0.0172,
+   "n": 7991,
+   "pred": 0.7815,
+   "real": 0.7639,
+   "adj": -0.0174,
    "muted": false
   },
   "reb|OVER": {
-   "n": 4499,
-   "pred": 0.7658,
+   "n": 4559,
+   "pred": 0.7659,
    "real": 0.8184,
-   "adj": 0.0517,
+   "adj": 0.0516,
    "muted": false
   },
   "reb|UNDER": {
-   "n": 7179,
-   "pred": 0.8128,
-   "real": 0.7766,
-   "adj": -0.0359,
+   "n": 7259,
+   "pred": 0.8126,
+   "real": 0.777,
+   "adj": -0.0352,
    "muted": false
   },
   "stl|OVER": {
-   "n": 864,
-   "pred": 0.621,
-   "real": 0.6343,
-   "adj": 0.0121,
+   "n": 879,
+   "pred": 0.6213,
+   "real": 0.6348,
+   "adj": 0.0124,
    "muted": false
   },
   "stl|UNDER": {
-   "n": 1666,
-   "pred": 0.7786,
-   "real": 0.7659,
-   "adj": -0.0121,
+   "n": 1690,
+   "pred": 0.7783,
+   "real": 0.7675,
+   "adj": -0.0104,
    "muted": false
   },
   "tpm|OVER": {
-   "n": 1794,
-   "pred": 0.709,
-   "real": 0.7653,
-   "adj": 0.054,
+   "n": 1815,
+   "pred": 0.7088,
+   "real": 0.7636,
+   "adj": 0.0525,
    "muted": false
   },
   "tpm|UNDER": {
-   "n": 3708,
-   "pred": 0.8016,
-   "real": 0.8053,
-   "adj": 0.0036,
+   "n": 3726,
+   "pred": 0.8012,
+   "real": 0.8052,
+   "adj": 0.0039,
    "muted": false
   }
  },
  "tiers": {
   "Green": {
-   "n": 51,
-   "pred": 0.5371,
-   "real": 0.2941,
-   "scale": 0.715
+   "n": 52,
+   "pred": 0.5367,
+   "real": 0.2885,
+   "scale": 0.707
   },
   "Red": {
    "n": 1,
