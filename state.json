@@ -501,7 +501,7 @@
       "shift_eff": -0.0017469579578127605,
       "spread_eff": 1.0094945031062954,
       "validation_weeks": 8,
-      "validation_gain": -0.0005454459733263608,
+      "validation_gain": -0.0005454459733263593,
       "active": false
     },
     "QB|Pass Yards": {
@@ -565,7 +565,7 @@
       "shift_eff": -0.020661528184060664,
       "spread_eff": 0.9268098974469461,
       "validation_weeks": 8,
-      "validation_gain": 0.001332683421694689,
+      "validation_gain": 0.0013326834216946856,
       "active": false
     },
     "RB|Receptions": {
@@ -587,7 +587,7 @@
       "shift_eff": 0.0038682012379837234,
       "spread_eff": 0.9935786741083009,
       "validation_weeks": 8,
-      "validation_gain": -0.0031319291301036252,
+      "validation_gain": -0.0031319291301036244,
       "active": false
     },
     "RB|Rush Yards": {
@@ -618,7 +618,7 @@
       "shift_eff": 0.0019450963174398586,
       "spread_eff": 0.9676653332215317,
       "validation_weeks": 8,
-      "validation_gain": -0.0030886839239159646,
+      "validation_gain": -0.0030886839239159638,
       "active": false
     },
     "WR/TE|Fantasy Score": {
@@ -651,7 +651,7 @@
       "shift_eff": 0.052796072968883515,
       "spread_eff": 0.9968414641968717,
       "validation_weeks": 8,
-      "validation_gain": -0.0033389003112276635,
+      "validation_gain": -0.003338900311227664,
       "active": false
     },
     "WR/TE|Rush+Rec TDs": {
@@ -768,13 +768,13 @@
       }
     ],
     "last_update": "2026-12-25T17:52:49.867581+00:00",
-    "market_weight": 0.3993985565356856,
+    "market_weight": 0.39940469103464704,
     "market_weight_by_type": {
-      "Moneyline": 0.7512915350582895,
-      "Player Prop": 0.2037700615718602,
-      "Spread": 0.6317655995538942,
-      "Team Total": 0.8005014891837079,
-      "Total": 0.714680848542883
+      "Moneyline": 0.75802563440538,
+      "Player Prop": 0.20377017755784926,
+      "Spread": 0.6322398788826823,
+      "Team Total": 0.8018423253688616,
+      "Total": 0.7154585902497189
     }
   },
   "last_retune": "2026-12-25T17:52:43.557464+00:00",
