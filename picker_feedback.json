@@ -92,10 +92,10 @@
    "muted": false
   },
   "Receiving Yards|UNDER": {
-   "n": 35,
-   "pred": 0.7375,
-   "real": 0.7143,
-   "adj": -0.0071,
+   "n": 36,
+   "pred": 0.7377,
+   "real": 0.6944,
+   "adj": -0.0134,
    "muted": false
   },
   "Receptions|OVER": {
@@ -148,10 +148,10 @@
    "muted": false
   },
   "Rush+Rec Yds|UNDER": {
-   "n": 61,
-   "pred": 0.7312,
-   "real": 0.7705,
-   "adj": 0.017,
+   "n": 62,
+   "pred": 0.7314,
+   "real": 0.7742,
+   "adj": 0.0187,
    "muted": false
   },
   "Targets|OVER": {
