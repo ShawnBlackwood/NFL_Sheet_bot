@@ -1,10 +1,10 @@
 {
- "games": 3649,
- "schedule_factors": "left out (log loss 0.6172 with them vs 0.6156 without)",
+ "games": 3652,
+ "schedule_factors": "left out (log loss 0.6172 with them vs 0.6155 without)",
  "checked_on_season": 2027,
- "check_games": 1266,
- "logloss_pregame": 0.6153,
- "logloss_with_factors": 0.6156,
+ "check_games": 1269,
+ "logloss_pregame": 0.6152,
+ "logloss_with_factors": 0.6155,
  "upsets_in_check_pct": 33.7,
  "watch_min": 0.4,
  "flagged_in_check": 22,
@@ -14,8 +14,8 @@
  "weights": {
   "pre-game number": 0.801,
   "fatigue": -0.029,
-  "clutch": 0.059,
+  "clutch": 0.061,
   "volatility": -0.004,
-  "h2h": 0.046
+  "h2h": 0.045
  }
 }
