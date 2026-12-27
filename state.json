@@ -501,7 +501,7 @@
       "shift_eff": -0.007440205338093729,
       "spread_eff": 1.0073021358642709,
       "validation_weeks": 8,
-      "validation_gain": -0.0005513767725929509,
+      "validation_gain": -0.0005513767725929524,
       "active": false
     },
     "QB|Pass Yards": {
@@ -565,7 +565,7 @@
       "shift_eff": -0.020975559271153726,
       "spread_eff": 0.9211740358476378,
       "validation_weeks": 8,
-      "validation_gain": 0.005336494510068862,
+      "validation_gain": 0.005336494510068864,
       "active": true
     },
     "RB|Receptions": {
@@ -618,7 +618,7 @@
       "shift_eff": -0.0021267947611835385,
       "spread_eff": 0.9645769815346358,
       "validation_weeks": 8,
-      "validation_gain": -0.0016394374421815432,
+      "validation_gain": -0.0016394374421815434,
       "active": false
     },
     "WR/TE|Fantasy Score": {
@@ -629,7 +629,7 @@
       "shift_eff": 0.028783895519305516,
       "spread_eff": 0.9998148318109237,
       "validation_weeks": 8,
-      "validation_gain": -0.0008801889597248646,
+      "validation_gain": -0.0008801889597248647,
       "active": false
     },
     "WR/TE|Receiving Yards": {
@@ -651,7 +651,7 @@
       "shift_eff": 0.053392209178544654,
       "spread_eff": 0.9970427798131327,
       "validation_weeks": 8,
-      "validation_gain": -0.000778382575765679,
+      "validation_gain": -0.0007783825757656788,
       "active": false
     },
     "WR/TE|Rush+Rec TDs": {
@@ -768,13 +768,13 @@
       }
     ],
     "last_update": "2026-12-25T17:52:49.867581+00:00",
-    "market_weight": 0.35000000000000003,
+    "market_weight": 0.35,
     "market_weight_by_type": {
-      "Moneyline": 0.7281879194630873,
+      "Moneyline": 0.7316258351893096,
       "Player Prop": 0.20273174285193957,
-      "Spread": 0.5824889096427738,
-      "Team Total": 0.7973129610115912,
-      "Total": 0.7110642439974043
+      "Spread": 0.5826829831447703,
+      "Team Total": 0.8428076256499133,
+      "Total": 0.711439588688946
     }
   },
   "last_retune": "2026-12-25T17:52:43.557464+00:00",
