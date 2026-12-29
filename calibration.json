@@ -1,11 +1,11 @@
 {
  "total goals": {
-  "n": 344,
-  "a_hat": 0.56,
-  "a": 0.722,
+  "n": 354,
+  "a_hat": 0.52,
+  "a": 0.693,
   "said": 0.5813,
-  "came_true": 0.5494,
-  "ll_raw": 0.6911,
-  "ll_learned": 0.6884
+  "came_true": 0.5508,
+  "ll_raw": 0.6921,
+  "ll_learned": 0.6889
  }
 }
