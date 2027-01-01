@@ -1,101 +1,101 @@
 {
  "CBB \u00b7 1st Half": {
-  "n": 1601,
+  "n": 1625,
   "a_hat": 0.94,
   "a": 0.947,
-  "said": 0.7545,
-  "came_true": 0.7552,
-  "ll_raw": 0.4844,
-  "ll_learned": 0.4841
+  "said": 0.7528,
+  "came_true": 0.7545,
+  "ll_raw": 0.4858,
+  "ll_learned": 0.4855
  },
  "CBB \u00b7 2nd Half": {
-  "n": 1604,
+  "n": 1627,
   "a_hat": 0.92,
   "a": 0.929,
-  "said": 0.7413,
-  "came_true": 0.717,
-  "ll_raw": 0.5089,
-  "ll_learned": 0.5083
+  "said": 0.7396,
+  "came_true": 0.713,
+  "ll_raw": 0.5123,
+  "ll_learned": 0.5116
  },
  "CBB \u00b7 Full Game": {
-  "n": 1659,
-  "a_hat": 0.88,
-  "a": 0.893,
-  "said": 0.8,
-  "came_true": 0.7722,
-  "ll_raw": 0.4386,
-  "ll_learned": 0.4367
+  "n": 1684,
+  "a_hat": 0.86,
+  "a": 0.875,
+  "said": 0.7981,
+  "came_true": 0.7684,
+  "ll_raw": 0.4446,
+  "ll_learned": 0.4422
  },
  "WCBB \u00b7 1st Half": {
-  "n": 1486,
+  "n": 1514,
   "a_hat": 0.88,
   "a": 0.894,
-  "said": 0.7716,
-  "came_true": 0.7624,
-  "ll_raw": 0.4829,
-  "ll_learned": 0.4811
+  "said": 0.7712,
+  "came_true": 0.7609,
+  "ll_raw": 0.4845,
+  "ll_learned": 0.4826
  },
  "WCBB \u00b7 2nd Half": {
-  "n": 1496,
+  "n": 1523,
   "a_hat": 0.98,
   "a": 0.982,
-  "said": 0.751,
-  "came_true": 0.7507,
-  "ll_raw": 0.49,
-  "ll_learned": 0.4899
+  "said": 0.7505,
+  "came_true": 0.7511,
+  "ll_raw": 0.4883,
+  "ll_learned": 0.4883
  },
  "WCBB \u00b7 Full Game": {
-  "n": 1533,
+  "n": 1563,
   "a_hat": 0.86,
   "a": 0.876,
-  "said": 0.8056,
-  "came_true": 0.79,
-  "ll_raw": 0.4397,
-  "ll_learned": 0.4368
+  "said": 0.8051,
+  "came_true": 0.7901,
+  "ll_raw": 0.4384,
+  "ll_learned": 0.4358
  },
  "WCBB \u00b7 Q1": {
-  "n": 1451,
+  "n": 1481,
   "a_hat": 0.98,
   "a": 0.982,
-  "said": 0.7286,
-  "came_true": 0.734,
-  "ll_raw": 0.5221,
-  "ll_learned": 0.5221
+  "said": 0.7279,
+  "came_true": 0.7326,
+  "ll_raw": 0.5223,
+  "ll_learned": 0.5223
  },
  "WCBB \u00b7 Q2": {
-  "n": 1462,
+  "n": 1491,
   "a_hat": 0.86,
   "a": 0.877,
-  "said": 0.7183,
-  "came_true": 0.7004,
-  "ll_raw": 0.5576,
-  "ll_learned": 0.5558
+  "said": 0.7178,
+  "came_true": 0.7002,
+  "ll_raw": 0.558,
+  "ll_learned": 0.5562
  },
  "WCBB \u00b7 Q3": {
-  "n": 1467,
+  "n": 1492,
   "a_hat": 0.96,
   "a": 0.965,
-  "said": 0.7192,
-  "came_true": 0.7117,
-  "ll_raw": 0.539,
-  "ll_learned": 0.5388
+  "said": 0.7187,
+  "came_true": 0.7118,
+  "ll_raw": 0.5386,
+  "ll_learned": 0.5384
  },
  "WCBB \u00b7 Q4": {
-  "n": 1450,
+  "n": 1479,
   "a_hat": 0.96,
   "a": 0.965,
-  "said": 0.6791,
-  "came_true": 0.6766,
-  "ll_raw": 0.5869,
-  "ll_learned": 0.5867
+  "said": 0.6783,
+  "came_true": 0.6768,
+  "ll_raw": 0.587,
+  "ll_learned": 0.5869
  },
  "CBB \u00b7 sides": {
-  "n": 3497,
+  "n": 3592,
   "a_hat": 0.38,
   "a": 0.5,
-  "said": 0.6575,
-  "came_true": 0.5602,
-  "ll_raw": 0.7101,
-  "ll_learned": 0.6753
+  "said": 0.6571,
+  "came_true": 0.5585,
+  "ll_raw": 0.7113,
+  "ll_learned": 0.6761
  }
 }
