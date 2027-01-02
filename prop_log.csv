@@ -22,7 +22,7 @@ season,week,logged_at,player,stat,line,lean,lean_pct,projection,actual,result
 2026,16,2026-12-27 01:44,Ja'Marr Chase,Receiving Yards,83.5,UNDER,51.3,94.3,30,HIT
 2026,16,2026-12-27 01:44,Ja'Marr Chase,Receptions,6.5,UNDER,60.5,6.3,5,HIT
 2026,16,2026-12-28 02:15,Kenneth Walker III,Rush Yards,87.5,UNDER,52,97.5,65,HIT
-2026,17,2027-01-01 18:57,Dak Prescott,Pass Yards,275.5,UNDER,55.3,272.5,,
-2026,17,2027-01-01 18:57,Ja'Marr Chase,Receiving Yards,83.5,UNDER,55.4,88.6,185.0,MISS
-2026,17,2027-01-01 18:57,Ja'Marr Chase,Receptions,6.5,UNDER,53.1,6.9,12.0,MISS
-2026,17,2027-01-01 18:57,Kenneth Walker III,Rush Yards,87.5,UNDER,50.3,99.8,,
+2026,17,2027-01-02 02:47,Dak Prescott,Pass Yards,275.5,OVER,51.1,284.9,,
+2026,17,2027-01-01 18:57,Ja'Marr Chase,Receiving Yards,83.5,UNDER,55.4,88.6,185,MISS
+2026,17,2027-01-01 18:57,Ja'Marr Chase,Receptions,6.5,UNDER,53.1,6.9,12,MISS
+2026,17,2027-01-02 02:47,Kenneth Walker III,Rush Yards,87.5,OVER,50.6,101.0,,
