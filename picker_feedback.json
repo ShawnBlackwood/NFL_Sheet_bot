@@ -1,87 +1,87 @@
 {
  "legs": {
   "ast|OVER": {
-   "n": 3430,
-   "pred": 0.718,
-   "real": 0.7892,
-   "adj": 0.0695,
+   "n": 3442,
+   "pred": 0.7182,
+   "real": 0.7891,
+   "adj": 0.0693,
    "muted": false
   },
   "ast|UNDER": {
-   "n": 7067,
-   "pred": 0.8198,
-   "real": 0.7808,
-   "adj": -0.0386,
+   "n": 7093,
+   "pred": 0.8197,
+   "real": 0.7805,
+   "adj": -0.0388,
    "muted": false
   },
   "blk|OVER": {
-   "n": 364,
-   "pred": 0.5981,
-   "real": 0.6511,
-   "adj": 0.0435,
+   "n": 366,
+   "pred": 0.5986,
+   "real": 0.6503,
+   "adj": 0.0424,
    "muted": false
   },
   "blk|UNDER": {
-   "n": 1255,
+   "n": 1268,
    "pred": 0.7551,
-   "real": 0.753,
-   "adj": -0.002,
+   "real": 0.7532,
+   "adj": -0.0018,
    "muted": false
   },
   "pts|OVER": {
-   "n": 5243,
-   "pred": 0.7266,
-   "real": 0.7536,
-   "adj": 0.0265,
+   "n": 5264,
+   "pred": 0.7267,
+   "real": 0.7538,
+   "adj": 0.0267,
    "muted": false
   },
   "pts|UNDER": {
-   "n": 10375,
+   "n": 10418,
    "pred": 0.7841,
-   "real": 0.7609,
-   "adj": -0.0231,
+   "real": 0.7601,
+   "adj": -0.0238,
    "muted": false
   },
   "reb|OVER": {
-   "n": 5869,
+   "n": 5888,
    "pred": 0.7636,
    "real": 0.8162,
    "adj": 0.0519,
    "muted": false
   },
   "reb|UNDER": {
-   "n": 9402,
+   "n": 9436,
    "pred": 0.8126,
-   "real": 0.7823,
-   "adj": -0.0301,
+   "real": 0.7821,
+   "adj": -0.0302,
    "muted": false
   },
   "stl|OVER": {
-   "n": 1265,
+   "n": 1272,
    "pred": 0.6186,
-   "real": 0.6458,
-   "adj": 0.0256,
+   "real": 0.6478,
+   "adj": 0.0275,
    "muted": false
   },
   "stl|UNDER": {
-   "n": 2510,
-   "pred": 0.7767,
-   "real": 0.7653,
-   "adj": -0.011,
+   "n": 2531,
+   "pred": 0.7768,
+   "real": 0.7657,
+   "adj": -0.0108,
    "muted": false
   },
   "tpm|OVER": {
-   "n": 2188,
-   "pred": 0.7097,
-   "real": 0.7623,
-   "adj": 0.0508,
+   "n": 2201,
+   "pred": 0.7095,
+   "real": 0.7624,
+   "adj": 0.051,
    "muted": false
   },
   "tpm|UNDER": {
-   "n": 4264,
-   "pred": 0.7959,
-   "real": 0.7976,
-   "adj": 0.0017,
+   "n": 4297,
+   "pred": 0.7961,
+   "real": 0.7973,
+   "adj": 0.0012,
    "muted": false
   }
  },
